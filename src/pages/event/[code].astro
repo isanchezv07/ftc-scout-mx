@@ -1,0 +1,664 @@
+---
+import Layout from "../../layouts/Layout.astro";
+import {
+  getEventDetails,
+  getMexicoRegionalEvents,
+  formatDateRange,
+  eventStatus,
+  matchLabel,
+  getSeason,
+} from "../../lib/ftc";
+import type { FtcMatch } from "../../lib/ftc";
+
+export const prerender = true;
+
+export async function getStaticPaths() {
+  const season = getSeason();
+  let events = [];
+  try {
+    events = await getMexicoRegionalEvents(season);
+  } catch (e) {
+    console.error("[build] Could not pre-generate event pages:", e);
+  }
+  return events.map((event) => ({
+    params: { code: event.code },
+    props: { eventSeed: event, season },
+  }));
+}
+
+interface Props {
+  eventSeed?: {
+    code: string;
+    name: string;
+    dateStart?: string;
+    dateEnd?: string;
+    venue?: string;
+    city?: string;
+    stateprov?: string;
+    country?: string;
+    website?: string;
+    liveStreamUrl?: string;
+  };
+  season?: string;
+}
+
+const code = Astro.params.code || "";
+const season = Astro.props.season || Astro.url.searchParams.get("season") || getSeason();
+
+const {
+  event: fetchedEvent,
+  teams,
+  matches,
+  rankings,
+  awards,
+  alliances,
+  advancement,
+  advancementTo,
+} = await getEventDetails(season, code);
+
+const event = fetchedEvent ?? (Astro.props.eventSeed ? { ...Astro.props.eventSeed } : null);
+
+const status = event ? eventStatus(event.dateStart, event.dateEnd) : "upcoming";
+const statusMap = {
+  live: { text: "EN CURSO", cls: "bg-green-500/15 text-green-400 border-green-500/30", dot: "bg-green-400" },
+  upcoming: { text: "PRÓXIMO", cls: "bg-blue-500/15 text-blue-400 border-blue-500/30", dot: "bg-blue-400" },
+  done: { text: "FINALIZADO", cls: "bg-zinc-500/10 text-zinc-400 border-zinc-500/20", dot: "bg-zinc-400" },
+} as const;
+const badge = statusMap[status];
+
+function matchResult(m: FtcMatch): "red" | "blue" | "tie" | "pending" {
+  const r = m.scoreRedFinal;
+  const b = m.scoreBlueFinal;
+  if (r == null || b == null) return "pending";
+  if (r > b) return "red";
+  if (b > r) return "blue";
+  return "tie";
+}
+
+const qualMatches = matches.filter((m) => (m.tournamentLevel || "").toLowerCase().includes("qual"));
+const playoffMatches = matches.filter((m) => (m.tournamentLevel || "").toLowerCase().includes("playoff"));
+const practiceMatches = matches.filter((m) => (m.tournamentLevel || "").toLowerCase().includes("practice"));
+
+const teamNameByNumber = new Map(teams.map((t) => [t.teamNumber, t.nameShort || t.nameFull || ""]));
+
+function allianceTeams(m: FtcMatch, color: "Red" | "Blue") {
+  return (m.teams || []).filter((t) => t.station?.startsWith(color));
+}
+
+function teamLabel(num: number | null | undefined): string {
+  if (num == null) return "—";
+  const name = teamNameByNumber.get(num);
+  return name ? `#${num} ${name}` : `#${num}`;
+}
+
+function allianceMembers(a: any): number[] {
+  const out: number[] = [];
+  for (const k of ["captain", "round1", "round2", "round3", "backup"]) {
+    const v = a?.[k];
+    if (v && typeof v.teamNumber === "number") out.push(v.teamNumber);
+  }
+  return out;
+}
+
+const givenAwards = awards.filter((a) => a.teamNumber != null || (a.person && String(a.person).trim() !== ""));
+
+const tabs = [
+  { id: "tab-practice", label: "Practice Matches", count: practiceMatches.length },
+  { id: "tab-quals", label: "Qualification Matches", count: qualMatches.length },
+  { id: "tab-rankings", label: "Qualification Rankings", count: rankings.length },
+  { id: "tab-playoffs", label: "Playoff Information", count: playoffMatches.length || alliances.length },
+  { id: "tab-advancement", label: "Advancement Report", count: advancement.length },
+  { id: "tab-awards", label: "Award Winners", count: givenAwards.length },
+];
+
+// Pick default tab: first non-empty in a sensible order
+const defaultTab =
+  (qualMatches.length > 0 && "tab-quals") ||
+  (rankings.length > 0 && "tab-rankings") ||
+  (playoffMatches.length > 0 && "tab-playoffs") ||
+  (awards.length > 0 && "tab-awards") ||
+  "tab-quals";
+---
+
+<Layout title={event ? `${event.name} — FTC México` : `Evento ${code} — FTC México`}>
+  <main class="min-h-screen p-4 sm:p-8 md:p-16 lg:p-20">
+    <div class="max-w-7xl mx-auto">
+      <nav class="mb-10 md:mb-14">
+        <a href="/" class="inline-flex items-center gap-3 text-zinc-500 hover:text-blue-400 transition-colors text-[10px] font-black uppercase tracking-[0.3em] group">
+          <span class="w-8 h-px bg-zinc-700 group-hover:w-14 group-hover:bg-blue-500 transition-all"></span>
+          Volver a regionales
+        </a>
+      </nav>
+
+      {!event ? (
+        <div class="border border-red-500/30 bg-red-500/5 rounded-3xl p-10 text-center">
+          <p class="text-4xl font-black italic uppercase text-white mb-3">Evento no encontrado</p>
+          <p class="text-zinc-400">No se encontró el evento <span class="font-mono text-white">{code}</span> en la temporada {season}.</p>
+          <a href="/" class="inline-block mt-6 text-blue-400 hover:text-blue-300 text-sm underline underline-offset-4">Ir al inicio</a>
+        </div>
+      ) : (
+        <>
+          <header class="mb-10 md:mb-14">
+            <div class="flex flex-wrap items-center gap-3 mb-6">
+              <span class={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full border text-[9px] font-black tracking-[0.2em] uppercase ${badge.cls}`}>
+                {(status === "live") && <span class={`w-1.5 h-1.5 rounded-full ${badge.dot} animate-pulse`}></span>}
+                {badge.text}
+              </span>
+              <span class="text-[10px] font-mono text-zinc-600 uppercase tracking-widest">{event.code}</span>
+              <span class="text-[10px] font-mono text-zinc-600 uppercase tracking-widest">· Temporada {season}</span>
+            </div>
+
+            <h1 class="text-4xl sm:text-6xl md:text-7xl lg:text-8xl font-black italic uppercase tracking-tighter leading-[0.9] text-white max-w-5xl">
+              {event.name}
+            </h1>
+
+            <div class="mt-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div class="bg-white/5 border border-white/10 rounded-2xl p-5">
+                <p class="text-[9px] font-black uppercase tracking-[0.25em] text-zinc-500 mb-1">Fecha</p>
+                <p class="text-sm md:text-base font-semibold text-white">{formatDateRange(event.dateStart, event.dateEnd)}</p>
+              </div>
+              <div class="bg-white/5 border border-white/10 rounded-2xl p-5">
+                <p class="text-[9px] font-black uppercase tracking-[0.25em] text-zinc-500 mb-1">Ubicación</p>
+                <p class="text-sm md:text-base font-semibold text-white truncate">{[event.city, event.stateprov].filter(Boolean).join(", ") || "México"}</p>
+                {event.venue && <p class="text-[11px] text-zinc-500 mt-1 truncate" title={event.venue}>{event.venue}</p>}
+              </div>
+              <div class="bg-white/5 border border-white/10 rounded-2xl p-5">
+                <p class="text-[9px] font-black uppercase tracking-[0.25em] text-zinc-500 mb-1">Equipos</p>
+                <p class="text-3xl font-black italic text-blue-400">{teams.length}</p>
+              </div>
+              <div class="bg-white/5 border border-white/10 rounded-2xl p-5">
+                <p class="text-[9px] font-black uppercase tracking-[0.25em] text-zinc-500 mb-1">Matches</p>
+                <p class="text-3xl font-black italic text-white">{matches.length}</p>
+              </div>
+            </div>
+
+            <div class="mt-5 flex flex-wrap gap-3">
+              {event.website && (
+                <a href={event.website} target="_blank" rel="noreferrer" class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white/5 border border-white/10 text-[11px] font-bold text-zinc-300 hover:text-white hover:border-blue-500/40 transition-colors">
+                  Sitio del evento ↗
+                </a>
+              )}
+              {event.liveStreamUrl && (
+                <a href={event.liveStreamUrl} target="_blank" rel="noreferrer" class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-red-500/10 border border-red-500/30 text-[11px] font-bold text-red-300 hover:bg-red-500/20 transition-colors">
+                  <span class="w-1.5 h-1.5 rounded-full bg-red-400 animate-pulse"></span>
+                  Livestream ↗
+                </a>
+              )}
+              <a href={`https://ftc-events.firstinspires.org/${season}/${event.code}`} target="_blank" rel="noreferrer" class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white/5 border border-white/10 text-[11px] font-bold text-zinc-300 hover:text-white hover:border-blue-500/40 transition-colors">
+                Ver en FTC Events ↗
+              </a>
+            </div>
+          </header>
+
+          {/* Tabs */}
+          <div class="flex gap-2 md:gap-3 mb-8 overflow-x-auto pb-2 no-scrollbar border-b border-white/10 sticky top-0 bg-[#020202]/90 backdrop-blur-md z-30 pt-3 -mt-3">
+            {tabs.map((t) => (
+              <button
+                class={`tab-btn px-4 md:px-6 py-3 rounded-2xl border border-white/10 font-black italic text-[10px] md:text-[11px] uppercase tracking-widest text-zinc-400 hover:bg-white/5 transition-all whitespace-nowrap ${t.id === defaultTab ? "active" : ""}`}
+                data-target={t.id}
+              >
+                {t.label} <span class="opacity-40">[{t.count}]</span>
+              </button>
+            ))}
+          </div>
+
+          {/* Practice Matches */}
+          <section id="tab-practice" class={`tab-panel ${defaultTab === "tab-practice" ? "block" : "hidden"}`}>
+            <div class="mb-5">
+              <h2 class="text-2xl md:text-3xl font-black italic uppercase tracking-tight text-white">Practice Matches</h2>
+              <p class="text-sm text-zinc-500 mt-1">Matches de práctica del evento.</p>
+            </div>
+            {practiceMatches.length === 0 ? (
+              <div class="border border-white/10 rounded-3xl p-10 text-center text-zinc-500">
+                <p class="font-black italic uppercase text-zinc-300 mb-1">Sin practice matches</p>
+                <p class="text-sm">No hay matches de práctica publicados para este evento.</p>
+              </div>
+            ) : (
+              <div class="space-y-3">
+                {practiceMatches.map((m) => {
+                  const res = matchResult(m);
+                  const redTeams = allianceTeams(m, "Red");
+                  const blueTeams = allianceTeams(m, "Blue");
+                  return (
+                    <div class="bg-zinc-900/30 border border-white/10 rounded-2xl p-4 md:p-5 hover:bg-white/[0.03] transition-colors">
+                      <div class="flex flex-col md:flex-row md:items-center gap-4">
+                        <div class="md:w-36 shrink-0">
+                          <p class="text-[9px] font-black uppercase tracking-[0.25em] text-zinc-500 mb-1">Practice</p>
+                          <p class="text-xl font-black italic text-white">{matchLabel(m)}</p>
+                        </div>
+                        <div class="flex-1 grid grid-cols-[1fr_auto_1fr] items-center gap-3 md:gap-5">
+                          <div>
+                            <p class="text-[8px] font-black uppercase tracking-[0.2em] text-red-400/70 mb-2">Red Alliance</p>
+                            <div class="flex flex-wrap gap-1.5">
+                              {redTeams.map((t) => (
+                                <span class={`inline-flex items-center px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold ${res === "red" ? "bg-red-500/20 text-red-200 ring-1 ring-red-500/40" : "bg-white/5 text-zinc-300"}`}>{t.teamNumber}</span>
+                              ))}
+                            </div>
+                          </div>
+                          <div class="flex items-center gap-3 justify-center px-2">
+                            <span class={`text-2xl md:text-4xl font-mono font-black tabular-nums ${res === "red" ? "text-white" : "text-zinc-600"}`}>{m.scoreRedFinal ?? "—"}</span>
+                            <span class="text-zinc-700 font-black text-sm">VS</span>
+                            <span class={`text-2xl md:text-4xl font-mono font-black tabular-nums ${res === "blue" ? "text-white" : "text-zinc-600"}`}>{m.scoreBlueFinal ?? "—"}</span>
+                          </div>
+                          <div class="text-right">
+                            <p class="text-[8px] font-black uppercase tracking-[0.2em] text-blue-400/70 mb-2">Blue Alliance</p>
+                            <div class="flex flex-wrap gap-1.5 justify-end">
+                              {blueTeams.map((t) => (
+                                <span class={`inline-flex items-center px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold ${res === "blue" ? "bg-blue-500/20 text-blue-200 ring-1 ring-blue-500/40" : "bg-white/5 text-zinc-300"}`}>{t.teamNumber}</span>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+                        <div class="md:w-20 shrink-0 flex md:justify-end">
+                          {res === "pending" ? <span class="text-[9px] font-black uppercase tracking-widest text-zinc-600">Pendiente</span>
+                            : res === "tie" ? <span class="text-[9px] font-black uppercase tracking-widest text-zinc-300 bg-white/5 px-2.5 py-1 rounded-lg">Empate</span>
+                            : res === "red" ? <span class="text-[9px] font-black uppercase tracking-widest text-red-300 bg-red-500/10 px-2.5 py-1 rounded-lg">Red</span>
+                            : <span class="text-[9px] font-black uppercase tracking-widest text-blue-300 bg-blue-500/10 px-2.5 py-1 rounded-lg">Blue</span>}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          {/* Qualification Matches */}
+          <section id="tab-quals" class={`tab-panel ${defaultTab === "tab-quals" ? "block" : "hidden"}`}>
+            <div class="mb-5">
+              <h2 class="text-2xl md:text-3xl font-black italic uppercase tracking-tight text-white">Qualification Matches</h2>
+              <p class="text-sm text-zinc-500 mt-1">Resultados de qualification del evento.</p>
+            </div>
+            {qualMatches.length === 0 ? (
+              <div class="border border-white/10 rounded-3xl p-10 text-center text-zinc-500">
+                <p class="font-black italic uppercase text-zinc-300 mb-1">Sin qualification matches</p>
+                <p class="text-sm">No hay matches de qualification publicados para este evento.</p>
+              </div>
+            ) : (
+              <div class="space-y-3">
+                {qualMatches.map((m) => {
+                  const res = matchResult(m);
+                  const redTeams = allianceTeams(m, "Red");
+                  const blueTeams = allianceTeams(m, "Blue");
+                  return (
+                    <div class="bg-zinc-900/30 border border-white/10 rounded-2xl p-4 md:p-5 hover:bg-white/[0.03] transition-colors">
+                      <div class="flex flex-col md:flex-row md:items-center gap-4">
+                        <div class="md:w-36 shrink-0">
+                          <p class="text-[9px] font-black uppercase tracking-[0.25em] text-zinc-500 mb-1">Qualification</p>
+                          <p class="text-xl font-black italic text-white">{matchLabel(m)}</p>
+                          {m.description && <p class="text-[10px] text-zinc-600 mt-1 truncate">{m.description}</p>}
+                        </div>
+                        <div class="flex-1 grid grid-cols-[1fr_auto_1fr] items-center gap-3 md:gap-5">
+                          <div>
+                            <p class="text-[8px] font-black uppercase tracking-[0.2em] text-red-400/70 mb-2">Red Alliance</p>
+                            <div class="flex flex-wrap gap-1.5">
+                              {redTeams.map((t) => (
+                                <span class={`inline-flex items-center px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold ${res === "red" ? "bg-red-500/20 text-red-200 ring-1 ring-red-500/40" : "bg-white/5 text-zinc-300"}`}>
+                                  {t.teamNumber}{t.surrogate ? "*" : ""}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                          <div class="flex items-center gap-3 justify-center px-2">
+                            <span class={`text-2xl md:text-4xl font-mono font-black tabular-nums ${res === "red" ? "text-white" : "text-zinc-600"}`}>{m.scoreRedFinal ?? "—"}</span>
+                            <span class="text-zinc-700 font-black text-sm">VS</span>
+                            <span class={`text-2xl md:text-4xl font-mono font-black tabular-nums ${res === "blue" ? "text-white" : "text-zinc-600"}`}>{m.scoreBlueFinal ?? "—"}</span>
+                          </div>
+                          <div class="text-right">
+                            <p class="text-[8px] font-black uppercase tracking-[0.2em] text-blue-400/70 mb-2">Blue Alliance</p>
+                            <div class="flex flex-wrap gap-1.5 justify-end">
+                              {blueTeams.map((t) => (
+                                <span class={`inline-flex items-center px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold ${res === "blue" ? "bg-blue-500/20 text-blue-200 ring-1 ring-blue-500/40" : "bg-white/5 text-zinc-300"}`}>
+                                  {t.teamNumber}{t.surrogate ? "*" : ""}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+                        <div class="md:w-20 shrink-0 flex md:justify-end">
+                          {res === "pending" ? <span class="text-[9px] font-black uppercase tracking-widest text-zinc-600">Pendiente</span>
+                            : res === "tie" ? <span class="text-[9px] font-black uppercase tracking-widest text-zinc-300 bg-white/5 px-2.5 py-1 rounded-lg">Empate</span>
+                            : res === "red" ? <span class="text-[9px] font-black uppercase tracking-widest text-red-300 bg-red-500/10 px-2.5 py-1 rounded-lg">Red</span>
+                            : <span class="text-[9px] font-black uppercase tracking-widest text-blue-300 bg-blue-500/10 px-2.5 py-1 rounded-lg">Blue</span>}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          {/* Qualification Rankings */}
+          <section id="tab-rankings" class={`tab-panel ${defaultTab === "tab-rankings" ? "block" : "hidden"}`}>
+            <div class="mb-5">
+              <h2 class="text-2xl md:text-3xl font-black italic uppercase tracking-tight text-white">Qualification Rankings</h2>
+              <p class="text-sm text-zinc-500 mt-1">Ranking oficial de qualification (RS, puntos y récord).</p>
+            </div>
+            {rankings.length === 0 ? (
+              <div class="border border-white/10 rounded-3xl p-10 text-center text-zinc-500">
+                <p class="font-black italic uppercase text-zinc-300 mb-1">Sin rankings disponibles</p>
+                <p class="text-sm">Los rankings aparecerán cuando el evento tenga resultados.</p>
+              </div>
+            ) : (
+              <div class="overflow-x-auto rounded-3xl border border-white/10 bg-zinc-900/30">
+                <table class="w-full min-w-[760px] text-sm">
+                  <thead>
+                    <tr class="text-[9px] font-black uppercase tracking-[0.2em] text-zinc-500 border-b border-white/10">
+                      <th class="text-left px-5 py-4">Rank</th>
+                      <th class="text-left px-4 py-4">Equipo</th>
+                      <th class="text-center px-3 py-4">RS</th>
+                      <th class="text-center px-3 py-4">Match Pts</th>
+                      <th class="text-center px-3 py-4">Base Pts</th>
+                      <th class="text-center px-3 py-4">Auto Pts</th>
+                      <th class="text-center px-3 py-4">High Score</th>
+                      <th class="text-center px-3 py-4">W-L-T</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rankings.map((r) => {
+                      const name = teamNameByNumber.get(r.teamNumber) || "";
+                      const top = r.rank <= 3;
+                      return (
+                        <tr class={`border-b border-white/5 hover:bg-white/[0.03] ${top ? "bg-blue-500/[0.04]" : ""}`}>
+                          <td class="px-5 py-4">
+                            <span class={`inline-flex items-center justify-center min-w-8 h-8 px-2 rounded-lg font-black italic text-sm ${r.rank === 1 ? "bg-yellow-400/20 text-yellow-300" : r.rank === 2 ? "bg-zinc-300/15 text-zinc-200" : r.rank === 3 ? "bg-amber-600/20 text-amber-400" : "text-zinc-400 bg-white/5"}`}>
+                              {r.rank}
+                            </span>
+                          </td>
+                          <td class="px-4 py-4">
+                            <div class="flex items-baseline gap-3 min-w-0">
+                              <span class="font-mono font-bold text-blue-400 text-xs shrink-0">#{r.teamNumber}</span>
+                              <span class="text-white font-semibold truncate">{name || "—"}</span>
+                            </div>
+                          </td>
+                          <td class="px-3 py-4 text-center font-mono font-bold text-white">{Number(r.sortOrder1 ?? 0).toFixed(2)}</td>
+                          <td class="px-3 py-4 text-center font-mono text-zinc-300">{Number(r.sortOrder2 ?? 0).toFixed(2)}</td>
+                          <td class="px-3 py-4 text-center font-mono text-zinc-300">{Number(r.sortOrder3 ?? 0).toFixed(2)}</td>
+                          <td class="px-3 py-4 text-center font-mono text-zinc-300">{Number(r.sortOrder4 ?? 0).toFixed(2)}</td>
+                          <td class="px-3 py-4 text-center font-mono text-zinc-300">{Math.trunc(Number(r.sortOrder6 ?? 0))}</td>
+                          <td class="px-3 py-4 text-center font-mono whitespace-nowrap">
+                            <span class="text-green-400">{r.wins}</span>
+                            <span class="text-zinc-600">-</span>
+                            <span class="text-red-400">{r.losses}</span>
+                            <span class="text-zinc-600">-</span>
+                            <span class="text-zinc-400">{r.ties}</span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          {/* Playoff Information */}
+          <section id="tab-playoffs" class={`tab-panel ${defaultTab === "tab-playoffs" ? "block" : "hidden"}`}>
+            <div class="mb-5">
+              <h2 class="text-2xl md:text-3xl font-black italic uppercase tracking-tight text-white">Playoff Information</h2>
+              <p class="text-sm text-zinc-500 mt-1">Alianzas y matches de playoffs.</p>
+            </div>
+
+            {alliances.length > 0 && (
+              <div class="mb-10">
+                <div class="flex items-center gap-4 mb-4">
+                  <h3 class="text-lg md:text-xl font-black italic uppercase tracking-tight text-white">Alliances</h3>
+                  <span class="text-[10px] font-mono text-zinc-600 uppercase tracking-widest">{alliances.length} alianzas</span>
+                  <span class="flex-1 h-px bg-white/5"></span>
+                </div>
+                <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                  {alliances.map((a) => {
+                    const members = [
+                      { role: "Captain", t: a.captain },
+                      { role: "Pick 1", t: a.round1 },
+                      { role: "Pick 2", t: a.round2 },
+                      { role: "Pick 3", t: a.round3 },
+                      { role: "Backup", t: a.backup },
+                    ].filter((m) => m.t && m.t.teamNumber);
+                    return (
+                      <div class="bg-zinc-900/30 border border-white/10 rounded-2xl p-5">
+                        <div class="flex items-center justify-between gap-3 mb-4">
+                          <p class="font-black italic uppercase text-white">Alliance {a.number}</p>
+                          <span class="text-[9px] font-mono text-zinc-600 uppercase tracking-widest">{a.name || `#${a.number}`}</span>
+                        </div>
+                        <div class="space-y-2">
+                          {members.map((m) => (
+                            <div class="flex items-center justify-between gap-3 bg-white/[0.03] rounded-xl px-3 py-2">
+                              <span class="text-[9px] font-black uppercase tracking-widest text-zinc-500">{m.role}</span>
+                              <span class="text-sm font-semibold text-zinc-200 text-right truncate">
+                                <span class="font-mono text-blue-400 mr-2">#{m.t!.teamNumber}</span>
+                                <span class="text-zinc-400">{teamNameByNumber.get(m.t!.teamNumber) || m.t!.teamName || ""}</span>
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                        {a.backupReplaced && a.backupReplaced.teamNumber && (
+                          <p class="mt-3 text-[10px] text-amber-400/80">Backup reemplazó a #{a.backupReplaced.teamNumber}</p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div>
+              <div class="flex items-center gap-4 mb-4">
+                <h3 class="text-lg md:text-xl font-black italic uppercase tracking-tight text-white">Playoff Matches</h3>
+                <span class="text-[10px] font-mono text-zinc-600 uppercase tracking-widest">{playoffMatches.length} matches</span>
+                <span class="flex-1 h-px bg-white/5"></span>
+              </div>
+              {playoffMatches.length === 0 ? (
+                <div class="border border-white/10 rounded-3xl p-10 text-center text-zinc-500">
+                  <p class="font-black italic uppercase text-zinc-300 mb-1">Sin playoff matches</p>
+                  <p class="text-sm">Los playoffs aparecerán cuando el evento los publique.</p>
+                </div>
+              ) : (
+                <div class="space-y-3">
+                  {playoffMatches.map((m) => {
+                    const res = matchResult(m);
+                    const redTeams = allianceTeams(m, "Red");
+                    const blueTeams = allianceTeams(m, "Blue");
+                    return (
+                      <div class="bg-zinc-900/30 border border-white/10 rounded-2xl p-4 md:p-5 hover:bg-white/[0.03] transition-colors">
+                        <div class="flex flex-col md:flex-row md:items-center gap-4">
+                          <div class="md:w-44 shrink-0">
+                            <p class="text-[9px] font-black uppercase tracking-[0.25em] text-zinc-500 mb-1">Playoff {m.series ? `· Series ${m.series}` : ""}</p>
+                            <p class="text-xl font-black italic text-white">{matchLabel(m)}</p>
+                            {m.description && <p class="text-[10px] text-zinc-600 mt-1 truncate" title={m.description}>{m.description}</p>}
+                          </div>
+                          <div class="flex-1 grid grid-cols-[1fr_auto_1fr] items-center gap-3 md:gap-5">
+                            <div>
+                              <p class="text-[8px] font-black uppercase tracking-[0.2em] text-red-400/70 mb-2">Red Alliance</p>
+                              <div class="flex flex-wrap gap-1.5">
+                                {redTeams.map((t) => (
+                                  <span class={`inline-flex items-center px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold ${res === "red" ? "bg-red-500/20 text-red-200 ring-1 ring-red-500/40" : "bg-white/5 text-zinc-300"}`}>{t.teamNumber}</span>
+                                ))}
+                              </div>
+                            </div>
+                            <div class="flex items-center gap-3 justify-center px-2">
+                              <span class={`text-2xl md:text-4xl font-mono font-black tabular-nums ${res === "red" ? "text-white" : "text-zinc-600"}`}>{m.scoreRedFinal ?? "—"}</span>
+                              <span class="text-zinc-700 font-black text-sm">VS</span>
+                              <span class={`text-2xl md:text-4xl font-mono font-black tabular-nums ${res === "blue" ? "text-white" : "text-zinc-600"}`}>{m.scoreBlueFinal ?? "—"}</span>
+                            </div>
+                            <div class="text-right">
+                              <p class="text-[8px] font-black uppercase tracking-[0.2em] text-blue-400/70 mb-2">Blue Alliance</p>
+                              <div class="flex flex-wrap gap-1.5 justify-end">
+                                {blueTeams.map((t) => (
+                                  <span class={`inline-flex items-center px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold ${res === "blue" ? "bg-blue-500/20 text-blue-200 ring-1 ring-blue-500/40" : "bg-white/5 text-zinc-300"}`}>{t.teamNumber}</span>
+                                ))}
+                              </div>
+                            </div>
+                          </div>
+                          <div class="md:w-20 shrink-0 flex md:justify-end">
+                            {res === "pending" ? <span class="text-[9px] font-black uppercase tracking-widest text-zinc-600">Pendiente</span>
+                              : res === "tie" ? <span class="text-[9px] font-black uppercase tracking-widest text-zinc-300 bg-white/5 px-2.5 py-1 rounded-lg">Empate</span>
+                              : res === "red" ? <span class="text-[9px] font-black uppercase tracking-widest text-red-300 bg-red-500/10 px-2.5 py-1 rounded-lg">Red</span>
+                              : <span class="text-[9px] font-black uppercase tracking-widest text-blue-300 bg-blue-500/10 px-2.5 py-1 rounded-lg">Blue</span>}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </section>
+
+          {/* Advancement Report */}
+          <section id="tab-advancement" class={`tab-panel ${defaultTab === "tab-advancement" ? "block" : "hidden"}`}>
+            <div class="mb-5">
+              <h2 class="text-2xl md:text-3xl font-black italic uppercase tracking-tight text-white">Advancement Report</h2>
+              <p class="text-sm text-zinc-500 mt-1">
+                {advancementTo ? `Avance a: ${advancementTo}` : "Equipos que avanzan desde este evento."}
+              </p>
+            </div>
+            {advancement.length === 0 ? (
+              <div class="border border-white/10 rounded-3xl p-10 text-center text-zinc-500">
+                <p class="font-black italic uppercase text-zinc-300 mb-1">Sin reporte de advancement</p>
+                <p class="text-sm">Este evento no tiene información de avance publicada (o no aplica).</p>
+              </div>
+            ) : (
+              <div class="overflow-x-auto rounded-3xl border border-white/10 bg-zinc-900/30">
+                <table class="w-full min-w-[680px] text-sm">
+                  <thead>
+                    <tr class="text-[9px] font-black uppercase tracking-[0.2em] text-zinc-500 border-b border-white/10">
+                      <th class="text-left px-5 py-4">Slot</th>
+                      <th class="text-left px-4 py-4">Equipo</th>
+                      <th class="text-left px-4 py-4">Criterio</th>
+                      <th class="text-left px-4 py-4">Estado</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {advancement.map((a) => {
+                      const name = teamNameByNumber.get(a.team) || "";
+                      return (
+                        <tr class="border-b border-white/5 hover:bg-white/[0.03]">
+                          <td class="px-5 py-4 font-mono text-zinc-300">{a.slot ?? "—"}</td>
+                          <td class="px-4 py-4">
+                            <div class="flex items-baseline gap-3 min-w-0">
+                              <span class="font-mono font-bold text-blue-400 text-xs shrink-0">#{a.displayTeam || a.team}</span>
+                              <span class="text-white font-semibold truncate">{name || "—"}</span>
+                            </div>
+                          </td>
+                          <td class="px-4 py-4 text-zinc-300">{a.criteria || "—"}</td>
+                          <td class="px-4 py-4">
+                            {a.declined ? (
+                              <span class="inline-flex px-2.5 py-1 rounded-lg text-[9px] font-black uppercase tracking-widest bg-red-500/10 text-red-300 border border-red-500/20">Declined</span>
+                            ) : (
+                              <span class="inline-flex px-2.5 py-1 rounded-lg text-[9px] font-black uppercase tracking-widest bg-green-500/10 text-green-300 border border-green-500/20">{a.status || "Advanced"}</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          {/* Award Winners */}
+          <section id="tab-awards" class={`tab-panel ${defaultTab === "tab-awards" ? "block" : "hidden"}`}>
+            <div class="mb-5">
+              <h2 class="text-2xl md:text-3xl font-black italic uppercase tracking-tight text-white">Award Winners</h2>
+              <p class="text-sm text-zinc-500 mt-1">Premios otorgados en el evento (solo los que se dieron).</p>
+            </div>
+            {(() => {
+              if (givenAwards.length === 0) {
+                return (
+                  <div class="border border-white/10 rounded-3xl p-10 text-center text-zinc-500">
+                    <p class="font-black italic uppercase text-zinc-300 mb-1">Sin premios publicados</p>
+                    <p class="text-sm">Los premios aparecerán cuando el evento los publique.</p>
+                  </div>
+                );
+              }
+              return (
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {givenAwards.map((a) => {
+                    const name = a.teamNumber ? (teamNameByNumber.get(a.teamNumber) || a.fullTeamName || "") : (a.person || "");
+                    const isPerson = !a.teamNumber && !!a.person;
+                    return (
+                      <div class="bg-zinc-900/30 border border-white/10 rounded-2xl p-5 flex gap-4 items-start hover:bg-white/[0.04] transition-colors">
+                        <div class="w-11 h-11 rounded-2xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-lg shrink-0">🏆</div>
+                        <div class="min-w-0">
+                          <p class="font-black italic uppercase text-white leading-tight">
+                            {a.name}{a.series && a.series > 1 ? <span class="text-zinc-500"> ({a.series}º lugar)</span> : null}
+                          </p>
+                          <p class="mt-2 text-sm text-zinc-300 truncate">
+                            {a.teamNumber ? (
+                              <>
+                                <span class="font-mono text-blue-400 font-bold mr-2">#{a.teamNumber}</span>
+                                <span class="text-zinc-300">{name}</span>
+                              </>
+                            ) : (
+                              <span class="text-zinc-300">{name}</span>
+                            )}
+                          </p>
+                          {isPerson && <p class="text-[10px] text-zinc-500 mt-1 uppercase tracking-widest">Individual</p>}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })()}
+          </section>
+        </>
+      )}
+
+      <footer class="mt-16 pt-8 border-t border-white/5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-[10px] text-zinc-600 uppercase tracking-[0.2em]">
+        <p>FTC Scout MX · Datos oficiales FIRST</p>
+        <a class="hover:text-blue-400 transition-colors" href="/">← Todos los regionales</a>
+      </footer>
+    </div>
+  </main>
+</Layout>
+
+<style>
+  .tab-btn.active {
+    border-color: rgba(59, 130, 246, 0.7) !important;
+    background-color: rgba(59, 130, 246, 0.12) !important;
+    color: white !important;
+  }
+</style>
+
+<script>
+  const buttons = document.querySelectorAll<HTMLButtonElement>('.tab-btn');
+  const panels = document.querySelectorAll<HTMLElement>('.tab-panel');
+
+  function activate(targetId: string) {
+    buttons.forEach((b) => b.classList.toggle('active', b.dataset.target === targetId));
+    panels.forEach((p) => {
+      const on = p.id === targetId;
+      p.classList.toggle('hidden', !on);
+      p.classList.toggle('block', on);
+    });
+  }
+
+  buttons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.target;
+      if (target) {
+        activate(target);
+        history.replaceState(null, '', `#${target.replace('tab-', '')}`);
+      }
+    });
+  });
+
+  // Deep-link via hash (#practice, #quals, #rankings, #playoffs, #advancement, #awards)
+  const hash = location.hash.replace('#', '').toLowerCase();
+  if (hash) {
+    const map: Record<string, string> = {
+      practice: 'tab-practice',
+      quals: 'tab-quals',
+      qualifications: 'tab-quals',
+      rankings: 'tab-rankings',
+      playoffs: 'tab-playoffs',
+      advancement: 'tab-advancement',
+      awards: 'tab-awards',
+    };
+    if (map[hash]) activate(map[hash]);
+  }
+</script>

@@ -1,0 +1,604 @@
+---
+import Layout from "../layouts/Layout.astro";
+import { getMexicoRegionalEvents, formatDateRange, eventStatus, getSeason, hasFtcCredentials } from "../lib/ftc";
+
+export const prerender = true;
+
+let events: Awaited<ReturnType<typeof getMexicoRegionalEvents>> = [];
+let loadError: string | null = null;
+const season = getSeason();
+const configured = hasFtcCredentials();
+
+if (!configured) {
+  loadError = "Faltan credenciales de la FTC API. Configura FTC_USERNAME y FTC_TOKEN (o FIRST_USERNAME / FIRST_AUTH_TOKEN) en un archivo .env.";
+} else {
+  try {
+    events = await getMexicoRegionalEvents(season);
+  } catch (err) {
+    loadError = err instanceof Error ? err.message : "No se pudo cargar la información.";
+  }
+}
+
+const now = Date.now();
+const upcoming = events.filter((e) => eventStatus(e.dateStart, e.dateEnd) !== "done");
+const past = events.filter((e) => eventStatus(e.dateStart, e.dateEnd) === "done").reverse();
+const liveCount = events.filter((e) => eventStatus(e.dateStart, e.dateEnd) === "live").length;
+
+function statusLabel(s: ReturnType<typeof eventStatus>) {
+  if (s === "live") return { text: "EN CURSO", cls: "bg-green-500/15 text-green-400 border-green-500/30" };
+  if (s === "upcoming") return { text: "PRÓXIMO", cls: "bg-blue-500/15 text-blue-400 border-blue-500/30" };
+  return { text: "FINALIZADO", cls: "bg-zinc-500/10 text-zinc-400 border-zinc-500/20" };
+}
+---
+
+<Layout title="FTC México — Regionales" description="Calendario y resultados de torneos regionales FTC en México.">
+  <main class="min-h-screen p-4 sm:p-8 md:p-16 lg:p-20">
+    <div class="max-w-7xl mx-auto">
+      <header class="mb-14 md:mb-20 pt-6 md:pt-10">
+        <div class="flex items-center gap-3 mb-6">
+          <span class="inline-block w-2 h-2 rounded-full bg-blue-500 animate-pulse shadow-[0_0_10px_rgba(59,130,246,0.9)]"></span>
+          <p class="text-[10px] font-black uppercase tracking-[0.35em] text-zinc-500">
+            FTC Scout / México / Temporada {season}–{Number(season) + 1}
+          </p>
+        </div>
+
+        <h1 class="text-5xl sm:text-7xl md:text-8xl lg:text-9xl font-black italic uppercase tracking-tighter leading-[0.85]">
+          <span class="block text-white">Regionales</span>
+          <span class="block stroke-title">México</span>
+        </h1>
+
+        <p class="mt-8 max-w-2xl text-zinc-400 text-sm md:text-base leading-relaxed">
+          Calendario, equipos, rankings y resultados de los torneos regionales de
+          <span class="text-white font-semibold"> FIRST Tech Challenge</span> en México.
+          Datos en vivo desde la API oficial de FIRST.
+        </p>
+
+        <div class="mt-10 flex flex-wrap gap-4 md:gap-6">
+          <div class="bg-white/5 border border-white/10 rounded-2xl px-6 py-4 min-w-[140px]">
+            <p class="text-[9px] font-black uppercase tracking-[0.25em] text-zinc-500 mb-1">Regionales</p>
+            <p class="text-3xl md:text-4xl font-black italic text-white">{events.length}</p>
+          </div>
+          <div class="bg-white/5 border border-white/10 rounded-2xl px-6 py-4 min-w-[140px]">
+            <p class="text-[9px] font-black uppercase tracking-[0.25em] text-zinc-500 mb-1">En curso</p>
+            <p class="text-3xl md:text-4xl font-black italic text-green-400">{liveCount}</p>
+          </div>
+          <div class="bg-blue-600/10 border border-blue-500/30 rounded-2xl px-6 py-4 min-w-[140px]">
+            <p class="text-[9px] font-black uppercase tracking-[0.25em] text-blue-400/80 mb-1">Temporada</p>
+            <p class="text-3xl md:text-4xl font-black italic text-blue-400">BIOBUZZ</p>
+          </div>
+        </div>
+      </header>
+
+      {loadError && (
+        <div class="mb-10 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-6 text-amber-100">
+          <p class="font-black uppercase tracking-widest text-[11px] mb-2">No se pudieron cargar los regionales</p>
+          <p class="text-sm text-amber-100/85 font-mono break-words">{loadError}</p>
+          <p class="text-xs text-amber-100/70 mt-3 leading-relaxed">
+            Crea un archivo <code class="bg-black/30 px-1.5 py-0.5 rounded">.env</code> con
+            <code class="bg-black/30 px-1.5 py-0.5 rounded ml-1">FTC_USERNAME</code> y
+            <code class="bg-black/30 px-1.5 py-0.5 rounded">FTC_TOKEN</code> (credenciales de
+            <a class="underline underline-offset-4 hover:text-white" href="https://ftc-events.firstinspires.org/services/API" target="_blank" rel="noreferrer">FIRST FTC Events API</a>), luego reinicia <code class="bg-black/30 px-1.5 py-0.5 rounded">npm run dev</code>.
+          </p>
+        </div>
+      )}
+
+      {upcoming.length > 0 && (
+        <section class="mb-16 md:mb-20">
+          <div class="flex items-end justify-between gap-4 mb-8 border-b border-white/10 pb-5">
+            <h2 class="text-2xl md:text-4xl font-black italic uppercase tracking-tight">
+              Próximos <span class="text-blue-500">y en curso</span>
+            </h2>
+            <span class="text-[10px] font-mono text-zinc-500 uppercase tracking-widest">{upcoming.length} eventos</span>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5 md:gap-6">
+            {upcoming.map((event) => {
+              const st = eventStatus(event.dateStart, event.dateEnd);
+              const badge = statusLabel(st);
+              return (
+                <a
+                  href={`/event/${encodeURIComponent(event.code)}?season=${season}`}
+                  class="group relative bg-zinc-900/40 border border-white/10 rounded-3xl p-6 md:p-7 hover:bg-white/[0.06] hover:border-blue-500/40 transition-all duration-300 flex flex-col min-h-[220px]"
+                >
+                  <div class="flex items-start justify-between gap-3 mb-5">
+                    <span class={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full border text-[9px] font-black tracking-[0.2em] uppercase ${badge.cls}`}>
+                      {st === "live" && <span class="w-1.5 h-1.5 rounded-full bg-green-400 animate-pulse"></span>}
+                      {badge.text}
+                    </span>
+                    <span class="text-[10px] font-mono text-zinc-600 uppercase tracking-widest">{event.code}</span>
+                  </div>
+
+                  <h3 class="text-xl md:text-2xl font-black italic uppercase tracking-tight leading-tight text-white group-hover:text-blue-400 transition-colors mb-4">
+                    {event.name}
+                  </h3>
+
+                  <div class="mt-auto space-y-2 pt-4 border-t border-white/5">
+                    <p class="text-[11px] text-zinc-400 flex items-center gap-2">
+                      <span class="text-zinc-600">📍</span>
+                      <span class="truncate">{[event.city, event.stateprov].filter(Boolean).join(", ") || "México"}</span>
+                    </p>
+                    <p class="text-[11px] text-zinc-400 flex items-center gap-2">
+                      <span class="text-zinc-600">📅</span>
+                      <span>{formatDateRange(event.dateStart, event.dateEnd)}</span>
+                    </p>
+                    {event.venue && (
+                      <p class="text-[10px] text-zinc-600 truncate">{event.venue}</p>
+                    )}
+                  </div>
+
+                  <span class="absolute bottom-6 right-6 text-zinc-700 group-hover:text-blue-500 group-hover:translate-x-1 transition-all text-lg">→</span>
+                </a>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {past.length > 0 && (
+        <section class="mb-10">
+          <div class="flex items-end justify-between gap-4 mb-8 border-b border-white/10 pb-5">
+            <h2 class="text-2xl md:text-4xl font-black italic uppercase tracking-tight text-zinc-300">
+              Finalizados
+            </h2>
+            <span class="text-[10px] font-mono text-zinc-500 uppercase tracking-widest">{past.length} eventos</span>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5 md:gap-6">
+            {past.map((event) => {
+              const badge = statusLabel("done");
+              return (
+                <a
+                  href={`/event/${encodeURIComponent(event.code)}?season=${season}`}
+                  class="group bg-zinc-900/20 border border-white/5 rounded-3xl p-6 hover:bg-white/[0.04] hover:border-white/15 transition-all duration-300 flex flex-col"
+                >
+                  <div class="flex items-start justify-between gap-3 mb-4">
+                    <span class={`inline-flex px-3 py-1.5 rounded-full border text-[9px] font-black tracking-[0.2em] uppercase ${badge.cls}`}>
+                      {badge.text}
+                    </span>
+                    <span class="text-[10px] font-mono text-zinc-700 uppercase tracking-widest">{event.code}</span>
+                  </div>
+                  <h3 class="text-lg md:text-xl font-black italic uppercase tracking-tight leading-tight text-zinc-200 group-hover:text-white transition-colors mb-3">
+                    {event.name}
+                  </h3>
+                  <div class="mt-auto space-y-1.5 pt-3 border-t border-white/5 text-[11px] text-zinc-500">
+                    <p class="truncate">📍 {[event.city, event.stateprov].filter(Boolean).join(", ") || "México"}</p>
+                    <p>📅 {formatDateRange(event.dateStart, event.dateEnd)}</p>
+                  </div>
+                </a>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {!loadError && events.length === 0 && (
+        <div class="border border-white/10 rounded-3xl p-12 text-center text-zinc-500">
+          <p class="text-lg font-black italic uppercase tracking-tight text-zinc-300 mb-2">Sin regionales encontrados</p>
+          <p class="text-sm">No se encontraron eventos regionales de México para la temporada {season}.</p>
+        </div>
+      )}
+
+      <!-- Match Predictor -->
+      <section class="mt-16 md:mt-24 border-t border-white/10 pt-12 md:pt-16">
+        <div class="flex items-end justify-between gap-4 mb-8">
+          <div>
+            <p class="text-[10px] font-black uppercase tracking-[0.35em] text-blue-400/80 mb-3">Herramienta</p>
+            <h2 class="text-3xl md:text-5xl font-black italic uppercase tracking-tight text-white">
+              Match <span class="text-blue-500">Predictor</span>
+            </h2>
+            <p class="mt-3 text-sm text-zinc-400 max-w-2xl">
+              Con 4 equipos ves quién ganaría, por cuánto y por qué. Con 2 equipos estimas cuántos puntos puede hacer una alianza.
+            </p>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <div class="lg:col-span-4 bg-zinc-900/40 border border-white/10 rounded-3xl p-6 md:p-7 lg:sticky lg:top-6">
+            <div class="flex gap-2 mb-6">
+              <button id="pred-mode-manual" class="pred-mode active flex-1 px-3 py-3 rounded-xl border border-white/10 text-[10px] font-black uppercase tracking-widest text-zinc-400 hover:bg-white/5 transition-all">4 equipos</button>
+              <button id="pred-mode-alliance" class="pred-mode flex-1 px-3 py-3 rounded-xl border border-white/10 text-[10px] font-black uppercase tracking-widest text-zinc-400 hover:bg-white/5 transition-all">2 equipos</button>
+            </div>
+
+            <div class="space-y-4">
+              <div>
+                <label class="block text-[9px] font-black uppercase tracking-[0.25em] text-zinc-500 mb-2">Temporada</label>
+                <input id="pred-season" type="number" value={season} class="w-full bg-black/40 border border-white/10 rounded-xl px-4 py-3 text-white font-mono text-sm focus:outline-none focus:border-blue-500/60" />
+              </div>
+
+              <div id="pred-manual-fields" class="space-y-4">
+                <div>
+                  <label class="block text-[9px] font-black uppercase tracking-[0.25em] text-zinc-500 mb-2">Evento (opcional, para dar más peso)</label>
+                  <select id="pred-event-manual" class="w-full bg-black/40 border border-white/10 rounded-xl px-4 py-3 text-white text-sm focus:outline-none focus:border-blue-500/60">
+                    <option value="">Sin evento (solo historial)</option>
+                    {events.map((e) => (
+                      <option value={e.code}>{e.code} — {e.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-[9px] font-black uppercase tracking-[0.25em] text-red-400/80 mb-2">Red Alliance (2 equipos)</label>
+                  <input id="pred-red" type="text" placeholder="1111, 2222" class="w-full bg-black/40 border border-red-500/20 rounded-xl px-4 py-3 text-white font-mono text-sm focus:outline-none focus:border-red-500/60" />
+                </div>
+                <div>
+                  <label class="block text-[9px] font-black uppercase tracking-[0.25em] text-blue-400/80 mb-2">Blue Alliance (2 equipos)</label>
+                  <input id="pred-blue" type="text" placeholder="3333, 4444" class="w-full bg-black/40 border border-blue-500/20 rounded-xl px-4 py-3 text-white font-mono text-sm focus:outline-none focus:border-blue-500/60" />
+                </div>
+              </div>
+
+              <div id="pred-alliance-fields" class="space-y-4 hidden">
+                <div>
+                  <label class="block text-[9px] font-black uppercase tracking-[0.25em] text-zinc-500 mb-2">Evento (opcional, para dar más peso)</label>
+                  <select id="pred-event-alliance" class="w-full bg-black/40 border border-white/10 rounded-xl px-4 py-3 text-white text-sm focus:outline-none focus:border-blue-500/60">
+                    <option value="">Sin evento (solo historial)</option>
+                    {events.map((e) => (
+                      <option value={e.code}>{e.code} — {e.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-[9px] font-black uppercase tracking-[0.25em] text-zinc-500 mb-2">Alianza (2 equipos)</label>
+                  <input id="pred-alliance" type="text" placeholder="25668, 16818" class="w-full bg-black/40 border border-white/10 rounded-xl px-4 py-3 text-white font-mono text-sm focus:outline-none focus:border-blue-500/60" />
+                  <p class="mt-2 text-[11px] text-zinc-500">Estima cuántos puntos puede hacer esta alianza contra un rival promedio.</p>
+                </div>
+              </div>
+
+              <button id="pred-run" class="w-full mt-2 bg-blue-600 hover:bg-blue-500 text-black font-black uppercase tracking-widest text-[11px] px-5 py-4 rounded-xl transition-colors">
+                Predecir match
+              </button>
+              <p id="pred-status" class="text-[11px] text-zinc-500 min-h-[1.25rem]"></p>
+            </div>
+          </div>
+
+          <div class="lg:col-span-8 bg-zinc-900/20 border border-white/10 rounded-3xl p-6 md:p-7 min-h-[260px]">
+            <div class="flex items-center justify-between gap-4 mb-5">
+              <p class="text-[9px] font-black uppercase tracking-[0.25em] text-zinc-500">Resultado</p>
+              <span id="pred-meta" class="text-[10px] font-mono text-zinc-600"></span>
+            </div>
+
+            <div id="pred-empty" class="min-h-[180px] flex items-center justify-center text-center text-zinc-600 text-sm">
+              Ingresa los equipos y presiona “Predecir”.
+            </div>
+            <div id="pred-match-view" class="hidden space-y-5"></div>
+            <div id="pred-alliance-view" class="hidden space-y-5"></div>
+          </div>
+        </div>
+      </section>
+
+      <footer class="mt-20 pt-8 border-t border-white/5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-[10px] text-zinc-600 uppercase tracking-[0.2em]">
+        <p>FTC Scout MX · Datos: <a class="hover:text-blue-400 transition-colors underline underline-offset-4" href="https://ftc-events.firstinspires.org/" target="_blank" rel="noreferrer">FIRST Events API</a></p>
+        <p>Solo regionales · México</p>
+      </footer>
+    </div>
+  </main>
+<style>
+  .pred-mode.active {
+    border-color: rgba(59, 130, 246, 0.7) !important;
+    background-color: rgba(59, 130, 246, 0.12) !important;
+    color: white !important;
+  }
+</style>
+
+<script>
+  const $ = (id: string) => document.getElementById(id) as HTMLElement | null;
+  type Mode = 'manual' | 'alliance';
+  const MODES: Mode[] = ['manual', 'alliance'];
+  const modeBtn: Record<Mode, HTMLElement | null> = { manual: $('pred-mode-manual'), alliance: $('pred-mode-alliance') };
+  const panels: Record<Mode, HTMLElement | null> = { manual: $('pred-manual-fields'), alliance: $('pred-alliance-fields') };
+  const runBtn = $('pred-run') as HTMLButtonElement | null;
+  const statusEl = $('pred-status');
+  const matchView = $('pred-match-view');
+  const allianceView = $('pred-alliance-view');
+  const emptyEl = $('pred-empty');
+
+  let mode: Mode = 'manual';
+  const runLabel = () => (mode === 'alliance' ? 'Predecir alianza' : 'Predecir match');
+
+  function hideResults() {
+    matchView?.classList.add('hidden');
+    allianceView?.classList.add('hidden');
+    emptyEl?.classList.remove('hidden');
+  }
+  function setMode(m: Mode) {
+    mode = m;
+    for (const k of MODES) {
+      modeBtn[k]?.classList.toggle('active', k === m);
+      panels[k]?.classList.toggle('hidden', k !== m);
+    }
+    if (runBtn) runBtn.textContent = runLabel();
+    if (statusEl) statusEl.textContent = '';
+    hideResults();
+  }
+  for (const k of MODES) modeBtn[k]?.addEventListener('click', () => setMode(k));
+
+  const val = (id: string) => (document.getElementById(id) as HTMLInputElement | HTMLSelectElement | null)?.value.trim() || '';
+  const setText = (id: string, v: string) => { const el = $(id); if (el) el.textContent = v; };
+  const esc = (s: string) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
+
+  // ───────────── helpers visuales ─────────────
+  type PhaseKey = 'auto' | 'teleop' | 'endgame' | 'fouls';
+  const PHASE: Record<PhaseKey, { label: string; bar: string }> = {
+    auto: { label: 'Autónomo', bar: 'bg-amber-400' },
+    teleop: { label: 'Teleop', bar: 'bg-violet-400' },
+    endgame: { label: 'Endgame', bar: 'bg-emerald-400' },
+    fouls: { label: 'Faltas del rival', bar: 'bg-zinc-500' },
+  };
+  const PHASE_ORDER: PhaseKey[] = ['auto', 'teleop', 'endgame', 'fouls'];
+  const TONE_DOT: Record<string, string> = {
+    red: 'bg-red-400', blue: 'bg-blue-400', good: 'bg-emerald-400', bad: 'bg-orange-400', warn: 'bg-amber-400', neutral: 'bg-zinc-400',
+  };
+
+  const nf = (n: number, d = 1) => (Number.isFinite(n) ? n.toFixed(d) : '—');
+  const clamp = (n: number, a: number, b: number) => Math.min(b, Math.max(a, n));
+
+  const card = (title: string, body: string, note = '') =>
+    `<div class="bg-white/[0.03] border border-white/10 rounded-2xl p-4 md:p-5">
+      <p class="text-[9px] font-black uppercase tracking-[0.2em] text-zinc-500 mb-4">${title}</p>${body}${note ? `<p class="text-[10px] text-zinc-600 mt-3">${note}</p>` : ''}</div>`;
+
+  const legend = (keys: PhaseKey[]) =>
+    `<div class="flex flex-wrap gap-x-4 gap-y-1 text-[10px] text-zinc-500 mt-3">${keys.map((k) => `<span class="inline-flex items-center gap-1.5"><span class="w-2 h-2 rounded-sm ${PHASE[k].bar}"></span>${PHASE[k].label}</span>`).join('')}</div>`;
+
+  /** Barra apilada por fase. `max` fija la escala para poder comparar longitudes entre barras. */
+  function stackBar(v: Partial<Record<PhaseKey, number>>, max: number, h = 'h-3') {
+    const keys = PHASE_ORDER.filter((k) => (v[k] ?? 0) > 0.05);
+    const total = keys.reduce((s, k) => s + (v[k] as number), 0);
+    const w = max > 0 ? clamp((total / max) * 100, 0, 100) : 0;
+    const segs = keys.map((k) => `<div class="${PHASE[k].bar}" style="width:${total > 0 ? ((v[k] as number) / total) * 100 : 0}%" title="${PHASE[k].label}: ${nf(v[k] as number)}"></div>`).join('');
+    return `<div class="w-full bg-white/5 rounded-full ${h}"><div class="${h} flex rounded-full overflow-hidden" style="width:${w}%">${segs}</div></div>`;
+  }
+
+  function insightList(items: { tone: string; text: string }[]) {
+    if (!items?.length) return '<p class="text-[12px] text-zinc-600">Sin observaciones adicionales.</p>';
+    return `<ul class="space-y-2.5">${items.map((i) => `<li class="flex gap-3 text-[13px] leading-snug text-zinc-300"><span class="mt-1.5 w-1.5 h-1.5 rounded-full shrink-0 ${TONE_DOT[i.tone] || TONE_DOT.neutral}"></span><span>${esc(i.text)}</span></li>`).join('')}</ul>`;
+  }
+
+  /** Rango probable (80%) de puntaje en un eje compartido; marca dónde se traslapan las alianzas. */
+  function rangeChart(rows: { label: string; side: 'red' | 'blue' | 'neutral'; total: number; low: number; high: number }[]) {
+    const lo = Math.max(0, Math.floor(Math.min(...rows.map((r) => r.low)) * 0.9));
+    const hi = Math.ceil(Math.max(...rows.map((r) => r.high)) * 1.05);
+    const span = Math.max(1, hi - lo);
+    const pos = (x: number) => clamp(((x - lo) / span) * 100, 0, 100);
+    const C = {
+      red: { bar: 'bg-red-500/30 border-red-500/60', dot: 'bg-red-400', txt: 'text-red-300' },
+      blue: { bar: 'bg-blue-500/30 border-blue-500/60', dot: 'bg-blue-400', txt: 'text-blue-300' },
+      neutral: { bar: 'bg-white/10 border-white/30', dot: 'bg-white', txt: 'text-zinc-200' },
+    };
+    let overlap = '';
+    if (rows.length === 2) {
+      const a = Math.max(rows[0].low, rows[1].low);
+      const b = Math.min(rows[0].high, rows[1].high);
+      if (b > a) overlap = `<div class="absolute top-0 bottom-0 border-x border-dashed border-amber-300/40 bg-amber-300/10" style="left:${pos(a)}%;width:${pos(b) - pos(a)}%"></div>`;
+    }
+    const h = rows.length * 24;
+    const bars = rows.map((r, i) => `<div class="absolute h-3 rounded-full border ${C[r.side].bar}" style="top:${i * 24 + 6}px;left:${pos(r.low)}%;width:${Math.max(1, pos(r.high) - pos(r.low))}%"></div><div class="absolute w-0.5 rounded-full ${C[r.side].dot}" style="top:${i * 24 + 2}px;height:20px;left:${pos(r.total)}%"></div>`).join('');
+    const labels = rows.map((r, i) => `<span class="text-[10px] font-black uppercase leading-6 ${C[r.side].txt}" style="height:24px">${r.label}</span>`).join('');
+    const vals = rows.map((r) => `<span class="text-[10px] font-mono text-zinc-400 leading-6" style="height:24px">${nf(r.low, 0)}–${nf(r.high, 0)}</span>`).join('');
+    return `<div class="flex gap-3 items-start">
+        <div class="flex flex-col w-10 shrink-0">${labels}</div>
+        <div class="flex-1"><div class="relative" style="height:${h}px">${overlap}${bars}</div>
+          <div class="flex justify-between text-[10px] font-mono text-zinc-600 mt-1"><span>${lo}</span><span>${hi} pts</span></div></div>
+        <div class="flex flex-col w-16 shrink-0 text-right">${vals}</div></div>`;
+  }
+
+  /** Margen esperado con su intervalo; Red a la izquierda, Blue a la derecha. */
+  function marginMeter(m: { value: number; low: number; high: number }) {
+    const M = Math.max(10, Math.abs(m.low), Math.abs(m.high), Math.abs(m.value)) * 1.1;
+    const pos = (x: number) => clamp(50 - (x / M) * 50, 0, 100);
+    const l = Math.min(pos(m.low), pos(m.high));
+    const r = Math.max(pos(m.low), pos(m.high));
+    const fmt = (x: number) => (Math.abs(x) < 0.5 ? 'empate' : x > 0 ? `Red +${nf(x, 0)}` : `Blue +${nf(-x, 0)}`);
+    const tone = m.value >= 0 ? 'bg-red-400' : 'bg-blue-400';
+    return `<div class="relative h-8 rounded-xl overflow-hidden flex">
+        <div class="w-1/2 bg-red-500/10"></div><div class="w-1/2 bg-blue-500/10"></div>
+        <div class="absolute inset-y-0 left-1/2 w-px bg-white/30"></div>
+        <div class="absolute top-1/2 -translate-y-1/2 h-2 rounded-full bg-white/30" style="left:${l}%;width:${r - l}%"></div>
+        <div class="absolute inset-y-1 w-1 rounded-full ${tone}" style="left:calc(${pos(m.value)}% - 2px)"></div>
+      </div>
+      <div class="flex justify-between text-[10px] mt-2 text-zinc-500"><span class="text-red-400/80">← gana Red</span><span>empate</span><span class="text-blue-400/80">gana Blue →</span></div>
+      <p class="text-[12px] text-zinc-400 mt-3">Margen esperado: <span class="text-white font-mono">${fmt(m.value)}</span>. Rango probable (80%): <span class="text-zinc-200 font-mono">${fmt(m.low)}</span> a <span class="text-zinc-200 font-mono">${fmt(m.high)}</span>.</p>`;
+  }
+
+  const PCT_ROWS: [string, string][] = [['Autónomo', 'auto'], ['Teleop', 'teleop'], ['Endgame', 'endgame'], ['Defensa', 'defense'], ['Disciplina', 'discipline'], ['Consistencia', 'consistency']];
+  function pctBars(p: any) {
+    const rows = PCT_ROWS.filter(([, k]) => p.percentiles?.[k] != null);
+    if (!rows.length) return '<p class="text-[11px] text-zinc-600">Datos insuficientes para compararlo con el resto de equipos.</p>';
+    return `<div class="space-y-1.5">${rows.map(([label, k]) => {
+      const v = p.percentiles[k] as number;
+      const col = v >= 75 ? 'bg-emerald-400' : v <= 25 ? 'bg-red-400' : 'bg-zinc-400';
+      return `<div class="flex items-center gap-2 text-[10px]"><span class="w-20 text-zinc-500">${label}</span><div class="flex-1 h-1.5 rounded-full bg-white/5 overflow-hidden"><div class="h-full ${col}" style="width:${clamp(v, 0, 100)}%"></div></div><span class="w-7 text-right font-mono text-zinc-400">${Math.round(v)}</span></div>`;
+    }).join('')}</div>`;
+  }
+
+  const chip = (label: string, good: boolean) =>
+    `<span class="px-2 py-0.5 rounded-md border text-[10px] ${good ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300' : 'border-red-500/30 bg-red-500/10 text-red-300'}">${esc(label)}</span>`;
+
+  function teamCard(p: any, c: any, maxTotal: number, side: 'red' | 'blue' | 'neutral') {
+    const badge = side === 'neutral' ? '' : `<span class="px-2 py-0.5 rounded-md text-[9px] font-black uppercase tracking-widest ${side === 'red' ? 'bg-red-500/15 text-red-300' : 'bg-blue-500/15 text-blue-300'}">${side === 'red' ? 'Red' : 'Blue'}</span>`;
+    const limited = p.reliable ? '' : '<span class="px-2 py-0.5 rounded-md border border-amber-500/30 bg-amber-500/10 text-amber-300 text-[10px]">Datos limitados</span>';
+    const chips = [...p.strengths.map((s: string) => chip(s, true)), ...p.weaknesses.map((s: string) => chip(s, false))].join('');
+    return `<div class="rounded-2xl border border-white/10 bg-black/20 p-4 space-y-3">
+        <div class="flex items-center justify-between gap-2"><div class="flex items-center gap-2"><span class="font-mono text-lg text-white">#${p.team}</span>${badge}</div><span class="text-[10px] text-zinc-600">${p.matches} matches</span></div>
+        <div><div class="flex justify-between text-[11px] mb-1.5"><span class="text-zinc-500">Aporte esperado</span><span class="font-mono text-zinc-200">${nf(c.total)} pts</span></div>${stackBar({ auto: c.auto, teleop: c.teleop, endgame: c.endgame }, maxTotal)}</div>
+        ${pctBars(p)}
+        <div class="flex flex-wrap gap-1.5">${chips}${limited}</div>
+      </div>`;
+  }
+  const PCT_NOTE = 'Las barras muestran el percentil del equipo frente a los demás equipos analizados (más alto = mejor; en consistencia y disciplina, mejor = más estable y menos faltas).';
+
+  function warningsBox(list: string[]) {
+    return list?.length
+      ? `<div class="text-[11px] text-amber-200/80 bg-amber-500/10 border border-amber-500/20 rounded-xl p-3">${list.map(esc).join(' ')}</div>`
+      : '';
+  }
+
+  // ───────────── 4 equipos: quién gana y por qué ─────────────
+  function renderMatch(data: any) {
+    const p = data.prediction;
+    const a = p.analysis;
+    const redPct = Math.round(p.pRed * 100);
+    const bluePct = 100 - redPct;
+    const maxTotal = Math.max(p.red.total, p.blue.total, 1);
+    const winSide = p.winner === 'toss-up' ? (p.pRed >= 0.5 ? 'red' : 'blue') : p.winner;
+
+    const verdict = `<div class="rounded-2xl border border-white/10 bg-white/[0.03] p-5 md:p-6">
+        <p class="text-[9px] font-black uppercase tracking-[0.2em] text-zinc-500 mb-2">Veredicto</p>
+        <p class="text-2xl md:text-3xl font-black italic uppercase leading-tight text-white">${esc(a.headline)}</p>
+        <ul class="mt-3 space-y-1 text-sm text-zinc-300">${a.why.map((w: string) => `<li>${esc(w)}</li>`).join('')}</ul>
+        <div class="mt-5">
+          <div class="flex justify-between text-sm font-black italic mb-1.5"><span class="text-red-400">Red ${redPct}%</span><span class="text-blue-400">${bluePct}% Blue</span></div>
+          <div class="h-3 rounded-full overflow-hidden flex bg-white/5"><div class="bg-red-500" style="width:${redPct}%"></div><div class="bg-blue-500" style="width:${bluePct}%"></div></div>
+          <p class="text-[11px] text-zinc-500 mt-2">${esc(a.closeness)} · confianza ${esc(p.confidence)} · el no favorito aún tiene ~${Math.round(a.upsetChance * 100)}% de ganar</p>
+        </div>
+      </div>`;
+
+    const side = (s: 'red' | 'blue') => {
+      const al = p[s];
+      const win = winSide === s && p.winner !== 'toss-up';
+      const cl = s === 'red' ? { box: 'border-red-500/20 bg-red-500/10', lab: 'text-red-400/80', big: 'text-red-400', ring: 'ring-1 ring-red-400/50' } : { box: 'border-blue-500/20 bg-blue-500/10', lab: 'text-blue-400/80', big: 'text-blue-400', ring: 'ring-1 ring-blue-400/50' };
+      return `<div class="rounded-2xl border ${cl.box} p-4 text-center ${win ? cl.ring : ''}">
+          <p class="text-[9px] font-black uppercase tracking-[0.25em] ${cl.lab} mb-1">${s === 'red' ? 'Red' : 'Blue'}${win ? ' · favorita' : ''}</p>
+          <p class="font-mono text-xs text-zinc-300 mb-1">${al.teams.map((n: number) => `#${n}`).join('  ')}</p>
+          <p class="text-4xl md:text-5xl font-black italic ${cl.big}">${nf(al.total, 0)}</p>
+          <p class="text-[11px] font-mono text-zinc-400 mt-1">rango ${nf(al.range.low, 0)}–${nf(al.range.high, 0)}</p></div>`;
+    };
+    const scoreboard = `<div class="grid grid-cols-2 gap-3">${side('red')}${side('blue')}</div>`;
+
+    const maxAbs = Math.max(1, ...a.factors.map((f: any) => Math.abs(f.diff)));
+    const phases = a.factors.map((f: any) => {
+      const w = (Math.abs(f.diff) / maxAbs) * 50;
+      const bar = f.favors === 'even' ? '' : f.diff > 0
+        ? `<div class="absolute inset-y-0 rounded-l-full bg-red-500/80" style="right:50%;width:${w}%"></div>`
+        : `<div class="absolute inset-y-0 rounded-r-full bg-blue-500/80" style="left:50%;width:${w}%"></div>`;
+      const who = f.favors === 'even' ? '<span class="text-zinc-500">Parejo</span>' : f.diff > 0 ? `<span class="text-red-400">Red ${nf(f.diff)}</span>` : `<span class="text-blue-400">Blue ${nf(-f.diff)}</span>`;
+      return `<div><div class="flex justify-between text-[11px] mb-1.5"><span class="font-mono text-red-300">${nf(f.red)}</span><span class="text-zinc-300">${esc(f.label)}</span><span class="font-mono text-blue-300">${nf(f.blue)}</span></div>
+          <div class="relative h-2 rounded-full bg-white/5"><div class="absolute inset-y-0 left-1/2 w-px bg-white/25"></div>${bar}</div>
+          <p class="text-[10px] text-right mt-1">${who}</p></div>`;
+    }).join('');
+
+    const composition = ['red', 'blue'].map((s) => {
+      const al = p[s];
+      const col = s === 'red' ? 'text-red-300' : 'text-blue-300';
+      return `<div><div class="flex justify-between text-[11px] mb-1.5"><span class="font-black uppercase ${col}">${s === 'red' ? 'Red' : 'Blue'}</span><span class="font-mono text-zinc-300">${nf(al.total)} pts</span></div>
+          ${stackBar({ auto: al.breakdown.auto, teleop: al.breakdown.teleop, endgame: al.breakdown.endgame, fouls: al.breakdown.foulsFromOpponent }, maxTotal, 'h-4')}</div>`;
+    }).join('') + legend(PHASE_ORDER);
+
+    const maxTeam = Math.max(1, ...[...p.red.perTeam, ...p.blue.perTeam].map((t: any) => t.total));
+    const teamCards = [
+      ...p.red.perTeam.map((c: any) => teamCard(p.profiles[c.team], c, maxTeam, 'red')),
+      ...p.blue.perTeam.map((c: any) => teamCard(p.profiles[c.team], c, maxTeam, 'blue')),
+    ].join('');
+
+    matchView!.innerHTML = [
+      verdict,
+      scoreboard,
+      card('Margen esperado', marginMeter(a.margin), 'La franja gris es el rango donde probablemente caerá la diferencia real. Si cruza el centro, la alianza no favorita puede ganar.'),
+      card('Dónde se gana el match', `<div class="space-y-4">${phases}</div>`, 'La ventaja de cada fase suma exactamente el margen esperado. Rojo a la izquierda, azul a la derecha.'),
+      card('De dónde salen los puntos', `<div class="space-y-4">${composition}</div>`),
+      card('Rango probable de puntaje (80%)', rangeChart([
+        { label: 'Red', side: 'red', total: p.red.total, low: p.red.range.low, high: p.red.range.high },
+        { label: 'Blue', side: 'blue', total: p.blue.total, low: p.blue.range.low, high: p.blue.range.high },
+      ]) + `<p class="text-[10px] text-zinc-600 mt-3">La línea marca el puntaje esperado. La zona punteada es donde los rangos se traslapan y el resultado puede cambiar.</p>`),
+      card('Lo que hay que saber', insightList(a.insights)),
+      card('Los 4 equipos', `<div class="grid grid-cols-1 md:grid-cols-2 gap-3">${teamCards}</div>`, PCT_NOTE),
+      warningsBox(p.warnings),
+      '<p class="text-[10px] text-zinc-600">Modelo basado en OPR por componentes (auto/teleop/endgame/faltas) con datos históricos de la FTC Events API. Es una estimación, no un resultado oficial.</p>',
+    ].join('');
+
+    const meta: string[] = [];
+    if (data.matchesUsed != null) meta.push(`${data.matchesUsed} matches analizados`);
+    setText('pred-meta', meta.join(' · '));
+
+    emptyEl?.classList.add('hidden');
+    allianceView?.classList.add('hidden');
+    matchView?.classList.remove('hidden');
+  }
+
+  // ───────────── 2 equipos: puntaje de la alianza ─────────────
+  function renderAlliance(data: any) {
+    const f = data.forecast;
+    const a = f.analysis;
+    const maxTotal = Math.max(f.total, 1);
+
+    const hero = `<div class="rounded-2xl border border-white/10 bg-white/[0.03] p-5 md:p-6">
+        <p class="text-[9px] font-black uppercase tracking-[0.2em] text-zinc-500 mb-2">Puntaje estimado · ${f.teams.map((n: number) => `#${n}`).join('  ')}</p>
+        <div class="flex flex-wrap items-end gap-x-4 gap-y-1">
+          <p class="text-5xl md:text-6xl font-black italic text-white">${nf(f.total, 0)}<span class="text-xl text-zinc-500 not-italic font-mono"> pts</span></p>
+          <p class="text-sm font-mono text-zinc-400 pb-2">rango probable ${nf(f.range.low, 0)}–${nf(f.range.high, 0)}</p>
+        </div>
+        <p class="mt-3 text-sm text-zinc-300">${esc(a.headline)}</p>
+        <p class="text-[11px] text-zinc-500 mt-1">Confianza ${esc(f.confidence)} · contra un rival promedio</p>
+      </div>`;
+
+    const maxRow = Math.max(1, ...a.composition.map((c: any) => Math.max(c.points, c.average)));
+    const rows = a.composition.map((c: any) => {
+      const k = c.key as PhaseKey;
+      const wBar = clamp((c.points / maxRow) * 100, 0, 100);
+      const wAvg = clamp((c.average / maxRow) * 100, 0, 100);
+      const diff = k === 'fouls' ? '' : `<span class="${c.vsAverage >= 0 ? 'text-emerald-400' : 'text-orange-400'}">${c.vsAverage >= 0 ? '+' : '−'}${nf(Math.abs(c.vsAverage))} vs promedio</span>`;
+      return `<div><div class="flex justify-between text-[11px] mb-1.5"><span class="text-zinc-300">${esc(c.label)}</span><span class="font-mono text-zinc-200">${nf(c.points)} pts <span class="text-zinc-600">(${nf(c.share * 100, 0)}%)</span></span></div>
+          <div class="relative h-2.5 rounded-full bg-white/5"><div class="h-full rounded-full ${PHASE[k].bar}" style="width:${wBar}%"></div><div class="absolute -top-1 -bottom-1 w-0.5 bg-white/70" style="left:${wAvg}%" title="Alianza promedio: ${nf(c.average)}"></div></div>
+          <p class="text-[10px] text-right mt-1">${diff}</p></div>`;
+    }).join('');
+
+    const teamCards = f.perTeam.map((c: any) => teamCard(f.profiles[c.team], c, Math.max(1, ...f.perTeam.map((t: any) => t.total)), 'neutral')).join('');
+
+    allianceView!.innerHTML = [
+      hero,
+      card('Cómo anota esta alianza', `<div class="space-y-4">${rows}</div>`, 'La marca blanca es lo que hace una alianza promedio en esa fase. Las faltas del rival asumen un rival promedio.'),
+      card('Rango probable de puntaje (80%)', rangeChart([{ label: 'Total', side: 'neutral', total: f.total, low: f.range.low, high: f.range.high }]) + '<p class="text-[10px] text-zinc-600 mt-3">La línea marca el puntaje esperado.</p>'),
+      card('Lo que hay que saber', insightList(a.insights)),
+      card('Los 2 equipos', `<div class="grid grid-cols-1 md:grid-cols-2 gap-3">${teamCards}</div>`, PCT_NOTE),
+      warningsBox(f.warnings),
+      '<p class="text-[10px] text-zinc-600">Modelo basado en OPR por componentes con datos históricos de la FTC Events API. Es una estimación, no un resultado oficial.</p>',
+    ].join('');
+
+    setText('pred-meta', `${data.matchesUsed} matches analizados`);
+    emptyEl?.classList.add('hidden');
+    matchView?.classList.add('hidden');
+    allianceView?.classList.remove('hidden');
+  }
+
+  // ───────────── llamada a la API ─────────────
+  async function runPredict() {
+    if (!runBtn) return;
+    const season = val('pred-season');
+    if (!season) { if (statusEl) statusEl.textContent = 'Falta la temporada.'; return; }
+
+    const params = new URLSearchParams({ season });
+    if (mode === 'manual') {
+      const red = val('pred-red');
+      const blue = val('pred-blue');
+      const event = val('pred-event-manual');
+      if (!red || !blue) { if (statusEl) statusEl.textContent = 'Ingresa las 2 alianzas (roja y azul).'; return; }
+      params.set('red', red);
+      params.set('blue', blue);
+      if (event) params.set('event', event);
+    } else {
+      const teams = val('pred-alliance');
+      const event = val('pred-event-alliance');
+      if (!teams) { if (statusEl) statusEl.textContent = 'Ingresa los 2 equipos de la alianza.'; return; }
+      params.set('teams', teams);
+      if (event) params.set('event', event);
+    }
+
+    runBtn.disabled = true;
+    runBtn.textContent = 'Calculando…';
+    if (statusEl) statusEl.textContent = 'Consultando FTC Events API y calculando predicción…';
+    hideResults();
+
+    try {
+      const res = await fetch(`/api/predict?${params.toString()}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || 'Error al predecir');
+      if (data.mode === 'alliance') renderAlliance(data); else renderMatch(data);
+      if (statusEl) statusEl.textContent = '';
+    } catch (e: any) {
+      if (statusEl) statusEl.textContent = e?.message || 'Error al calcular la predicción.';
+    } finally {
+      runBtn.disabled = false;
+      runBtn.textContent = runLabel();
+    }
+  }
+  runBtn?.addEventListener('click', runPredict);
+</script>
+
+</Layout>
