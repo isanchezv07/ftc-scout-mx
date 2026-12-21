@@ -1,0 +1,732 @@
+---
+import Layout from "../../layouts/Layout.astro";
+import { getTeamProfileAllTime, hasFtcCredentials, teamDisplayName, formatDateRange, eventStatus, matchLabel } from "../../lib/ftc";
+
+export const prerender = false;
+
+const teamNumber = Number(Astro.params.teamNumber);
+const configured = hasFtcCredentials();
+
+let profile: Awaited<ReturnType<typeof getTeamProfileAllTime>> | null = null;
+let loadError: string | null = null;
+
+if (!Number.isFinite(teamNumber) || teamNumber <= 0) {
+  loadError = "Número de equipo inválido.";
+} else if (!configured) {
+  loadError = "Faltan credenciales de la FTC API.";
+} else {
+  try {
+    profile = await getTeamProfileAllTime(teamNumber);
+  } catch (err) {
+    loadError = err instanceof Error ? err.message : "No se pudo cargar el equipo.";
+  }
+}
+
+const team = profile?.team;
+const totals = profile?.totals;
+const name = team ? teamDisplayName(team) : `Equipo ${teamNumber}`;
+const record = totals ? `${totals.wins}-${totals.losses}-${totals.ties}` : "0-0-0";
+const qualRecord = totals ? `${totals.qualWins}-${totals.qualLosses}-${totals.qualTies}` : "0-0-0";
+const playoffRecord = totals ? `${totals.playoffWins}-${totals.playoffLosses}-${totals.playoffTies}` : "0-0-0";
+
+function pct(n: number, d: number): string {
+  if (!d) return "—";
+  return `${Math.round((n / d) * 100)}%`;
+}
+
+function fmtNum(n: number | null | undefined, digits = 1): string {
+  if (n == null || !Number.isFinite(n)) return "—";
+  return n.toFixed(digits);
+}
+
+function statusBadge(start?: string, end?: string) {
+  const st = eventStatus(start, end);
+  if (st === "live") return { text: "EN CURSO", cls: "bg-green-500/15 text-green-400 border-green-500/30" };
+  if (st === "upcoming") return { text: "PRÓXIMO", cls: "bg-blue-500/15 text-blue-400 border-blue-500/30" };
+  return { text: "FINALIZADO", cls: "bg-zinc-500/10 text-zinc-400 border-zinc-500/20" };
+}
+
+const winRate = totals && totals.matchesPlayed ? pct(totals.wins, totals.matchesPlayed) : "—";
+const winRateNum = totals && totals.matchesPlayed ? (totals.wins / totals.matchesPlayed) * 100 : 0;
+const seasonsLabel = profile?.seasons?.length ? (profile.seasons.length === 1 ? profile.seasons[0] : `${profile.seasons[0]}–${profile.seasons[profile.seasons.length - 1]}`) : "—";
+const eventsDesc = [...(profile?.events || [])].reverse();
+
+function seasonOf(dateStr?: string): string {
+  if (!dateStr) return "Sin fecha";
+  const d = new Date(dateStr);
+  const y = d.getUTCFullYear();
+  return Number.isFinite(y) ? String(y) : "Sin fecha";
+}
+
+const eventsBySeason = (() => {
+  const groups = new Map<string, typeof eventsDesc>();
+  for (const e of eventsDesc) {
+    const key = e.season || seasonOf(e.event.dateStart);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(e);
+  }
+  // eventsDesc is already newest-first; keep season order by first appearance
+  return [...groups.entries()].map(([season, events]) => ({ season, events }));
+})();
+
+function sortAwardsForDisplay<T extends { name?: string; series?: number }>(awards: T[]): T[] {
+  const prio = (name: string) => {
+    const n = (name || "").toLowerCase();
+    if (n.includes("inspire")) return 100;
+    if (n.includes("winning alliance") || (n.includes("winner") && n.includes("alliance"))) return 90;
+    if (n.includes("finalist alliance") || n.includes("finalist")) return 80;
+    if (n.includes("think")) return 70;
+    if (n.includes("connect")) return 60;
+    if (n.includes("sustain")) return 50;
+    if (n.includes("innovate")) return 40;
+    if (n.includes("control")) return 30;
+    if (n.includes("reach")) return 20;
+    if (n.includes("design")) return 10;
+    if (n.includes("judges")) return 5;
+    if (n.includes("motivate")) return 15;
+    return 0;
+  };
+  return awards.slice().sort((a, b) => {
+    const pa = prio(a.name || "");
+    const pb = prio(b.name || "");
+    if (pa !== pb) return pb - pa;
+    const nameCmp = (a.name || "").localeCompare(b.name || "", "es");
+    if (nameCmp !== 0) return nameCmp;
+    return (a.series ?? 999) - (b.series ?? 999);
+  });
+}
+
+function seasonRecord(seasonEvents: typeof eventsDesc) {
+  let w=0,l=0,t=0,m=0;
+  for (const e of seasonEvents) {
+    for (const match of e.matches) {
+      const station = (match.teams || []).find((tt) => tt.teamNumber === teamNumber)?.station || "";
+      const side = station.toLowerCase().startsWith("red") ? "red" : station.toLowerCase().startsWith("blue") ? "blue" : null;
+      const rs = match.scoreRedFinal; const bs = match.scoreBlueFinal;
+      if (!side || rs == null || bs == null) continue;
+      m++;
+      const f = side === "red" ? rs : bs;
+      const a = side === "red" ? bs : rs;
+      if (f > a) w++; else if (f < a) l++; else t++;
+    }
+  }
+  return { w,l,t,m };
+}
+
+// ---------- Deep analysis ----------
+type SeasonStat = {
+  season: string;
+  events: number;
+  matches: number;
+  wins: number;
+  losses: number;
+  ties: number;
+  avgScore: number | null;
+  bestScore: number | null;
+  awards: number;
+  avgRank: number | null;
+  bestRank: number | null;
+};
+
+const seasonStats: SeasonStat[] = (profile?.seasons || []).map((season) => {
+  const evs = (profile?.events || []).filter((e) => e.season === season);
+  let wins = 0, losses = 0, ties = 0, matches = 0;
+  let scoreSum = 0, scoreCount = 0, bestScore: number | null = null;
+  let rankSum = 0, rankCount = 0, bestRank: number | null = null;
+  let awards = 0;
+  for (const e of evs) {
+    awards += e.awards.length;
+    if (e.rank?.rank) {
+      rankSum += e.rank.rank;
+      rankCount++;
+      if (bestRank == null || e.rank.rank < bestRank) bestRank = e.rank.rank;
+    }
+    for (const m of e.matches) {
+      const station = (m.teams || []).find((t) => t.teamNumber === teamNumber)?.station || "";
+      const side = station.toLowerCase().startsWith("red") ? "red" : station.toLowerCase().startsWith("blue") ? "blue" : null;
+      const rs = m.scoreRedFinal;
+      const bs = m.scoreBlueFinal;
+      if (!side || rs == null || bs == null) continue;
+      matches++;
+      const forScore = side === "red" ? rs : bs;
+      const againstScore = side === "red" ? bs : rs;
+      scoreSum += forScore;
+      scoreCount++;
+      if (bestScore == null || forScore > bestScore) bestScore = forScore;
+      if (forScore > againstScore) wins++;
+      else if (forScore < againstScore) losses++;
+      else ties++;
+    }
+  }
+  return {
+    season,
+    events: evs.length,
+    matches,
+    wins,
+    losses,
+    ties,
+    avgScore: scoreCount ? scoreSum / scoreCount : null,
+    bestScore,
+    awards,
+    avgRank: rankCount ? rankSum / rankCount : null,
+    bestRank,
+  };
+});
+
+const bestSeasonByAvg = seasonStats.filter(s => s.avgScore != null).slice().sort((a,b) => (b.avgScore ?? 0) - (a.avgScore ?? 0))[0] || null;
+const bestSeasonByWins = seasonStats.slice().sort((a,b) => b.wins - a.wins || (b.wins/(b.matches||1)) - (a.wins/(a.matches||1)))[0] || null;
+
+const allPlayedMatches = (profile?.events || []).flatMap((e) => e.matches.map((m) => ({ ...m, __season: e.season, __event: e.event.code })));
+const scoredMatches = allPlayedMatches.map((m) => {
+  const station = (m.teams || []).find((t) => t.teamNumber === teamNumber)?.station || "";
+  const side = station.toLowerCase().startsWith("red") ? "red" : station.toLowerCase().startsWith("blue") ? "blue" : null;
+  const rs = m.scoreRedFinal;
+  const bs = m.scoreBlueFinal;
+  if (!side || rs == null || bs == null) return null;
+  const forScore = side === "red" ? rs : bs;
+  const againstScore = side === "red" ? bs : rs;
+  return {
+    forScore,
+    againstScore,
+    margin: forScore - againstScore,
+    win: forScore > againstScore,
+    loss: forScore < againstScore,
+    tie: forScore === againstScore,
+    level: (m.tournamentLevel || "").toLowerCase(),
+  };
+}).filter(Boolean) as { forScore:number; againstScore:number; margin:number; win:boolean; loss:boolean; tie:boolean; level:string }[];
+
+const last10 = scoredMatches.slice(-10);
+const last10Wins = last10.filter(m => m.win).length;
+const last10Losses = last10.filter(m => m.loss).length;
+const last10Ties = last10.filter(m => m.tie).length;
+const last10Avg = last10.length ? last10.reduce((s,m)=>s+m.forScore,0)/last10.length : null;
+
+const avgRankValues = (profile?.events || []).map(e => e.rank?.rank).filter((r): r is number => typeof r === 'number');
+const bestRank = avgRankValues.length ? Math.min(...avgRankValues) : null;
+const avgRank = avgRankValues.length ? avgRankValues.reduce((s,r)=>s+r,0)/avgRankValues.length : null;
+const top5Finishes = avgRankValues.filter(r => r <= 5).length;
+
+const allianceSelections = (profile?.events || []).filter(e => e.alliance).length;
+const captaincies = (profile?.events || []).filter(e => e.alliance?.captain?.teamNumber === teamNumber).length;
+
+const playoffMatches = scoredMatches.filter(m => m.level.includes('playoff'));
+const qualMatches = scoredMatches.filter(m => m.level.includes('qual'));
+const playoffWinRate = playoffMatches.length ? (playoffMatches.filter(m=>m.win).length / playoffMatches.length) * 100 : null;
+const qualWinRate = qualMatches.length ? (qualMatches.filter(m=>m.win).length / qualMatches.length) * 100 : null;
+
+const bestScoreMatch = scoredMatches.slice().sort((a,b)=>b.forScore-a.forScore)[0] || null;
+const worstScoreMatch = scoredMatches.slice().sort((a,b)=>a.forScore-b.forScore)[0] || null;
+
+const scoreStdDev = (() => {
+  if (scoredMatches.length < 2) return null;
+  const mean = scoredMatches.reduce((s,m)=>s+m.forScore,0)/scoredMatches.length;
+  const variance = scoredMatches.reduce((s,m)=>s + Math.pow(m.forScore-mean,2),0)/scoredMatches.length;
+  return Math.sqrt(variance);
+})();
+
+const consistencyLabel = scoreStdDev == null ? "—" : scoreStdDev < 20 ? "Muy consistente" : scoreStdDev < 40 ? "Consistente" : scoreStdDev < 70 ? "Variable" : "Muy variable";
+
+const maxSeasonAvg = Math.max(1, ...seasonStats.map(s => s.avgScore ?? 0));
+const maxSeasonMatches = Math.max(1, ...seasonStats.map(s => s.matches));
+
+const insights: { tone: string; text: string }[] = [];
+if (bestSeasonByAvg && bestSeasonByAvg.avgScore != null) {
+  insights.push({ tone: 'good', text: `Su mejor temporada por puntaje promedio fue ${bestSeasonByAvg.season}, con ${bestSeasonByAvg.avgScore.toFixed(1)} pts/match.` });
+}
+if (bestRank != null) {
+  const bestRankEvent = (profile?.events || []).find(e => e.rank?.rank === bestRank);
+  insights.push({ tone: bestRank <= 5 ? 'good' : 'neutral', text: `Mejor ranking histórico: #${bestRank}${bestRankEvent ? ` en ${bestRankEvent.event.name} (${bestRankEvent.season})` : ''}.` });
+}
+if (playoffWinRate != null && playoffMatches.length >= 3) {
+  insights.push({ tone: playoffWinRate >= 50 ? 'good' : 'warn', text: `En playoffs tiene ${playoffWinRate.toFixed(0)}% de victorias (${playoffMatches.filter(m=>m.win).length}-${playoffMatches.filter(m=>m.loss).length}-${playoffMatches.filter(m=>m.tie).length}) en ${playoffMatches.length} matches.` });
+}
+if (qualWinRate != null && qualMatches.length >= 3) {
+  insights.push({ tone: qualWinRate >= 50 ? 'good' : 'warn', text: `En clasificación (quals) tiene ${qualWinRate.toFixed(0)}% de victorias (${qualMatches.filter(m=>m.win).length}-${qualMatches.filter(m=>m.loss).length}-${qualMatches.filter(m=>m.tie).length}).` });
+}
+if (totals && totals.avgMargin != null) {
+  insights.push({ tone: totals.avgMargin >= 0 ? 'good' : 'bad', text: `Margen promedio histórico: ${totals.avgMargin > 0 ? '+' : ''}${totals.avgMargin.toFixed(1)} puntos por match.` });
+}
+if (allianceSelections > 0) {
+  insights.push({ tone: 'neutral', text: `Seleccionado en alianza ${allianceSelections} vez(es)${captaincies ? `, incluyendo ${captaincies} como capitán` : ''}.` });
+}
+if (bestScoreMatch) {
+  insights.push({ tone: 'good', text: `Mejor score de alianza registrado: ${bestScoreMatch.forScore} pts.` });
+}
+if (last10.length >= 5) {
+  insights.push({ tone: last10Wins >= last10Losses ? 'good' : 'warn', text: `Forma reciente (últimos ${last10.length} matches): ${last10Wins}-${last10Losses}-${last10Ties}, promedio ${last10Avg?.toFixed(1)} pts.` });
+}
+if (scoreStdDev != null) {
+  insights.push({ tone: scoreStdDev < 40 ? 'good' : 'neutral', text: `Consistencia de score: ${consistencyLabel} (desv. estándar ${scoreStdDev.toFixed(1)} pts).` });
+}
+if (top5Finishes > 0) {
+  insights.push({ tone: 'good', text: `Terminó en Top 5 de ranking en ${top5Finishes} evento(s).` });
+}
+
+const insightDot: Record<string, string> = { good: 'bg-emerald-400', bad: 'bg-red-400', warn: 'bg-amber-400', neutral: 'bg-blue-400' };
+
+// SVG ring for win rate
+const ringR = 42;
+const ringC = 2 * Math.PI * ringR;
+const ringOffset = ringC * (1 - Math.max(0, Math.min(100, winRateNum)) / 100);
+
+const wPct = totals?.matchesPlayed ? (totals.wins / totals.matchesPlayed) * 100 : 0;
+const tPct = totals?.matchesPlayed ? (totals.ties / totals.matchesPlayed) * 100 : 0;
+const lPct = totals?.matchesPlayed ? (totals.losses / totals.matchesPlayed) * 100 : 0;
+---
+<Layout title={`${name} #${teamNumber} — FTC México`} description={`Perfil y estadísticas de ${name} (#${teamNumber}) en FTC México.`}>
+  <main class="min-h-screen p-4 sm:p-8 md:p-16 lg:p-20">
+    <div class="max-w-7xl mx-auto">
+      <a href="/" class="inline-flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.25em] text-zinc-500 hover:text-blue-400 transition-colors mb-8">
+        <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19 12H5m6-5-5 5 5 5"/></svg>
+        Volver a regionales
+      </a>
+
+      {loadError && (
+        <div class="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-6 text-amber-100">
+          <p class="font-black uppercase tracking-widest text-[11px] mb-2">No se pudo cargar el equipo</p>
+          <p class="text-sm font-mono break-words">{loadError}</p>
+        </div>
+      )}
+
+      {profile && !loadError && (
+        <>
+          <header class="mb-10 md:mb-14 pt-2">
+            <div class="flex items-center gap-3 mb-6">
+              <span class="inline-block w-2 h-2 rounded-full bg-blue-500 shadow-[0_0_10px_rgba(59,130,246,0.9)]"></span>
+              <p class="text-[10px] font-black uppercase tracking-[0.35em] text-zinc-500">
+                Equipo FTC / México / Historial completo {seasonsLabel}
+              </p>
+            </div>
+
+            <div class="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-6">
+              <div>
+                <p class="text-blue-400 font-mono font-black text-lg md:text-2xl mb-2">#{teamNumber}</p>
+                <h1 class="text-4xl sm:text-6xl md:text-7xl font-black italic uppercase tracking-tighter leading-[0.9] text-white">
+                  {name}
+                </h1>
+                <div class="mt-5 flex flex-wrap gap-x-5 gap-y-2 text-sm text-zinc-400">
+                  <span class="inline-flex items-center gap-2">
+                    <svg class="w-4 h-4 text-zinc-500 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 21s-6-5.4-6-10a6 6 0 1 1 12 0c0 4.6-6 10-6 10Z"/><circle cx="12" cy="11" r="2.5"/></svg>
+                    {[team?.city, team?.stateProv, team?.country].filter(Boolean).join(", ") || "México"}
+                  </span>
+                  {team?.schoolName && (
+                    <span class="inline-flex items-center gap-2">
+                      <svg class="w-4 h-4 text-zinc-500 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3 9l9-6 9 6-9 6-9-6Z"/><path stroke-linecap="round" stroke-linejoin="round" d="M7 11.5V15c0 1.7 2.2 3 5 3s5-1.3 5-3v-3.5"/></svg>
+                      {team.schoolName}
+                    </span>
+                  )}
+                  {team?.rookieYear && (
+                    <span class="inline-flex items-center gap-2">
+                      <svg class="w-4 h-4 text-zinc-500 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M8 2v3m8-3v3M4 9h16M6 5h12a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z"/></svg>
+                      Rookie {team.rookieYear}
+                    </span>
+                  )}
+                </div>
+                {team?.nameFull && team.nameFull !== name && (
+                  <p class="mt-3 text-xs text-zinc-500 max-w-3xl">{team.nameFull}</p>
+                )}
+              </div>
+
+              <div class="flex flex-wrap gap-3">
+                <div class="bg-white/5 border border-white/10 rounded-2xl px-5 py-4 min-w-[120px]">
+                  <p class="text-[9px] font-black uppercase tracking-[0.25em] text-zinc-500 mb-1">Récord</p>
+                  <p class="text-2xl md:text-3xl font-black italic text-white">{record}</p>
+                </div>
+                <div class="bg-white/5 border border-white/10 rounded-2xl px-5 py-4 min-w-[120px]">
+                  <p class="text-[9px] font-black uppercase tracking-[0.25em] text-zinc-500 mb-1">Win rate</p>
+                  <p class="text-2xl md:text-3xl font-black italic text-green-400">{winRate}</p>
+                </div>
+                <div class="bg-blue-600/10 border border-blue-500/30 rounded-2xl px-5 py-4 min-w-[120px]">
+                  <p class="text-[9px] font-black uppercase tracking-[0.25em] text-blue-400/80 mb-1">Eventos</p>
+                  <p class="text-2xl md:text-3xl font-black italic text-blue-400">{totals?.eventsPlayed ?? 0}</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="mt-6 flex flex-wrap gap-2">
+              <span class="px-3 py-1.5 rounded-lg bg-white/5 border border-white/10 text-[9px] font-black uppercase tracking-[0.2em] text-zinc-400">Temporadas: {profile.seasons.length}</span>
+              <span class="px-3 py-1.5 rounded-lg bg-white/5 border border-white/10 text-[9px] font-black uppercase tracking-[0.2em] text-zinc-400">Matches: {totals?.matchesPlayed ?? 0}</span>
+            </div>
+          </header>
+
+          <!-- Visual KPIs -->
+          <section class="mb-10">
+            <div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 md:gap-4">
+              <div class="bg-zinc-900/40 border border-white/10 rounded-2xl p-4">
+                <p class="text-[9px] font-black uppercase tracking-[0.2em] text-zinc-500 mb-2">Prom. alianza</p>
+                <p class="text-2xl font-black italic text-white">{fmtNum(totals?.avgAllianceScore, 1)}</p>
+                <p class="text-[10px] text-zinc-600 mt-1">pts por match</p>
+              </div>
+              <div class="bg-zinc-900/40 border border-white/10 rounded-2xl p-4">
+                <p class="text-[9px] font-black uppercase tracking-[0.2em] text-zinc-500 mb-2">Mejor score</p>
+                <p class="text-2xl font-black italic text-white">{totals?.bestAllianceScore ?? "—"}</p>
+                <p class="text-[10px] text-zinc-600 mt-1">pico histórico</p>
+              </div>
+              <div class="bg-zinc-900/40 border border-white/10 rounded-2xl p-4">
+                <p class="text-[9px] font-black uppercase tracking-[0.2em] text-zinc-500 mb-2">Margen prom.</p>
+                <p class={`text-2xl font-black italic ${(totals?.avgMargin ?? 0) >= 0 ? "text-green-400" : "text-red-400"}`}>{totals?.avgMargin == null ? "—" : `${totals.avgMargin > 0 ? "+" : ""}${fmtNum(totals.avgMargin, 1)}`}</p>
+                <p class="text-[10px] text-zinc-600 mt-1">pts por match</p>
+              </div>
+              <div class="bg-zinc-900/40 border border-white/10 rounded-2xl p-4">
+                <p class="text-[9px] font-black uppercase tracking-[0.2em] text-zinc-500 mb-2">Récord qual</p>
+                <p class="text-2xl font-black italic text-white">{qualRecord}</p>
+                <p class="text-[10px] text-zinc-600 mt-1">{qualWinRate == null ? "clasificación" : `${qualWinRate.toFixed(0)}% win rate`}</p>
+              </div>
+              <div class="bg-zinc-900/40 border border-white/10 rounded-2xl p-4">
+                <p class="text-[9px] font-black uppercase tracking-[0.2em] text-zinc-500 mb-2">Récord playoff</p>
+                <p class="text-2xl font-black italic text-white">{playoffRecord}</p>
+                <p class="text-[10px] text-zinc-600 mt-1">{playoffWinRate == null ? "eliminación" : `${playoffWinRate.toFixed(0)}% win rate`}</p>
+              </div>
+              <div class="bg-zinc-900/40 border border-white/10 rounded-2xl p-4">
+                <p class="text-[9px] font-black uppercase tracking-[0.2em] text-zinc-500 mb-2">Premios</p>
+                <p class="text-2xl font-black italic text-white">{totals?.awardsCount ?? 0}</p>
+                <p class="text-[10px] text-zinc-600 mt-1">total histórico</p>
+              </div>
+            </div>
+          </section>
+
+          <!-- Analysis visual -->
+          <section class="mb-12">
+            <div class="flex items-end justify-between gap-4 mb-6 border-b border-white/10 pb-5">
+              <div>
+                <p class="text-[10px] font-black uppercase tracking-[0.35em] text-blue-400/80 mb-2">Análisis</p>
+                <h2 class="text-2xl md:text-4xl font-black italic uppercase tracking-tight text-white">
+                  Rendimiento <span class="text-blue-500">visual</span>
+                </h2>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 md:gap-5">
+              <!-- Win rate ring + W/L/T -->
+              <div class="lg:col-span-4 bg-zinc-900/40 border border-white/10 rounded-3xl p-5 md:p-6">
+                <p class="text-[9px] font-black uppercase tracking-[0.2em] text-zinc-500 mb-4">Efectividad global</p>
+                <div class="flex items-center gap-5">
+                  <div class="relative w-28 h-28 shrink-0">
+                    <svg viewBox="0 0 100 100" class="w-full h-full -rotate-90">
+                      <circle cx="50" cy="50" r={ringR} fill="none" stroke="rgba(255,255,255,0.06)" stroke-width="10" />
+                      <circle cx="50" cy="50" r={ringR} fill="none" stroke="#4ade80" stroke-width="10" stroke-linecap="round"
+                        stroke-dasharray={`${ringC}`} stroke-dashoffset={`${ringOffset}`} />
+                    </svg>
+                    <div class="absolute inset-0 flex flex-col items-center justify-center">
+                      <span class="text-2xl font-black italic text-white">{winRate}</span>
+                      <span class="text-[8px] uppercase tracking-widest text-zinc-500">win rate</span>
+                    </div>
+                  </div>
+                  <div class="flex-1 space-y-3">
+                    <div>
+                      <div class="flex justify-between text-[10px] mb-1"><span class="text-green-400 font-bold">Wins</span><span class="text-zinc-400 font-mono">{totals?.wins ?? 0}</span></div>
+                      <div class="h-2 bg-white/5 rounded-full overflow-hidden"><div class="h-full bg-green-400 rounded-full" style={`width:${wPct}%`}></div></div>
+                    </div>
+                    <div>
+                      <div class="flex justify-between text-[10px] mb-1"><span class="text-red-400 font-bold">Losses</span><span class="text-zinc-400 font-mono">{totals?.losses ?? 0}</span></div>
+                      <div class="h-2 bg-white/5 rounded-full overflow-hidden"><div class="h-full bg-red-400 rounded-full" style={`width:${lPct}%`}></div></div>
+                    </div>
+                    <div>
+                      <div class="flex justify-between text-[10px] mb-1"><span class="text-zinc-300 font-bold">Ties</span><span class="text-zinc-400 font-mono">{totals?.ties ?? 0}</span></div>
+                      <div class="h-2 bg-white/5 rounded-full overflow-hidden"><div class="h-full bg-zinc-400 rounded-full" style={`width:${tPct}%`}></div></div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="mt-5 pt-4 border-t border-white/5 grid grid-cols-2 gap-3">
+                  <div class="bg-black/20 rounded-xl p-3">
+                    <p class="text-[8px] font-black uppercase tracking-[0.2em] text-zinc-500 mb-1">Mejor rank</p>
+                    <p class="text-xl font-black italic text-white">{bestRank != null ? `#${bestRank}` : "—"}</p>
+                  </div>
+                  <div class="bg-black/20 rounded-xl p-3">
+                    <p class="text-[8px] font-black uppercase tracking-[0.2em] text-zinc-500 mb-1">Rank promedio</p>
+                    <p class="text-xl font-black italic text-white">{avgRank != null ? `#${avgRank.toFixed(1)}` : "—"}</p>
+                  </div>
+                  <div class="bg-black/20 rounded-xl p-3">
+                    <p class="text-[8px] font-black uppercase tracking-[0.2em] text-zinc-500 mb-1">Alianzas</p>
+                    <p class="text-xl font-black italic text-white">{allianceSelections}</p>
+                  </div>
+                  <div class="bg-black/20 rounded-xl p-3">
+                    <p class="text-[8px] font-black uppercase tracking-[0.2em] text-zinc-500 mb-1">Capitanías</p>
+                    <p class="text-xl font-black italic text-white">{captaincies}</p>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Season performance -->
+              <div class="lg:col-span-5 bg-zinc-900/40 border border-white/10 rounded-3xl p-5 md:p-6">
+                <p class="text-[9px] font-black uppercase tracking-[0.2em] text-zinc-500 mb-4">Rendimiento por temporada</p>
+                {seasonStats.length === 0 ? (
+                  <p class="text-sm text-zinc-500">Sin datos por temporada.</p>
+                ) : (
+                  <div class="space-y-4">
+                    {seasonStats.map((s) => {
+                      const avgW = s.avgScore != null ? (s.avgScore / maxSeasonAvg) * 100 : 0;
+                      const wr = s.matches ? (s.wins / s.matches) * 100 : 0;
+                      return (
+                        <div>
+                          <div class="flex items-center justify-between gap-3 mb-1.5">
+                            <div class="flex items-center gap-2">
+                              <span class="font-mono text-[11px] text-blue-300 font-bold">{s.season}</span>
+                              <span class="text-[10px] text-zinc-600">{s.events} ev · {s.matches} matches</span>
+                            </div>
+                            <div class="text-[10px] font-mono text-zinc-400">
+                              <span class="text-green-400">{s.wins}</span>-<span class="text-red-400">{s.losses}</span>-<span class="text-zinc-400">{s.ties}</span>
+                              {s.avgScore != null && <span class="text-zinc-500 ml-2">{s.avgScore.toFixed(1)} pts</span>}
+                            </div>
+                          </div>
+                          <div class="h-3 bg-white/5 rounded-full overflow-hidden flex">
+                            <div class="h-full bg-green-500/80" style={`width:${s.matches ? (s.wins/s.matches)*100 : 0}%`}></div>
+                            <div class="h-full bg-zinc-500/60" style={`width:${s.matches ? (s.ties/s.matches)*100 : 0}%`}></div>
+                            <div class="h-full bg-red-500/70" style={`width:${s.matches ? (s.losses/s.matches)*100 : 0}%`}></div>
+                          </div>
+                          <div class="mt-1.5 flex items-center gap-2">
+                            <span class="text-[8px] uppercase tracking-widest text-zinc-600 w-14">Avg score</span>
+                            <div class="flex-1 h-1.5 bg-white/5 rounded-full overflow-hidden">
+                              <div class="h-full bg-blue-400 rounded-full" style={`width:${avgW}%`}></div>
+                            </div>
+                            <span class="text-[9px] font-mono text-zinc-500 w-10 text-right">{s.avgScore != null ? s.avgScore.toFixed(0) : '—'}</span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+                <div class="mt-4 pt-3 border-t border-white/5 flex flex-wrap gap-x-4 gap-y-1 text-[9px] text-zinc-500">
+                  <span class="inline-flex items-center gap-1.5"><span class="w-2 h-2 rounded-sm bg-green-500/80"></span>Wins</span>
+                  <span class="inline-flex items-center gap-1.5"><span class="w-2 h-2 rounded-sm bg-zinc-500/60"></span>Ties</span>
+                  <span class="inline-flex items-center gap-1.5"><span class="w-2 h-2 rounded-sm bg-red-500/70"></span>Losses</span>
+                  <span class="inline-flex items-center gap-1.5"><span class="w-2 h-2 rounded-sm bg-blue-400"></span>Prom. score</span>
+                </div>
+              </div>
+
+              <!-- Insights -->
+              <div class="lg:col-span-3 bg-zinc-900/40 border border-white/10 rounded-3xl p-5 md:p-6">
+                <p class="text-[9px] font-black uppercase tracking-[0.2em] text-zinc-500 mb-4">Lectura rápida</p>
+                {insights.length === 0 ? (
+                  <p class="text-sm text-zinc-500">No hay suficientes datos para generar análisis.</p>
+                ) : (
+                  <ul class="space-y-3">
+                    {insights.map((ins) => (
+                      <li class="flex gap-2.5 text-[12px] leading-snug text-zinc-300">
+                        <span class={`mt-1.5 w-1.5 h-1.5 rounded-full shrink-0 ${insightDot[ins.tone] || 'bg-zinc-400'}`}></span>
+                        <span>{ins.text}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
+
+            <!-- Extra visual row -->
+            <div class="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4 mt-4 md:mt-5">
+              <div class="bg-zinc-900/30 border border-white/10 rounded-2xl p-4">
+                <p class="text-[9px] font-black uppercase tracking-[0.2em] text-zinc-500 mb-2">Prom. últimos 10</p>
+                <p class="text-2xl font-black italic text-white">{last10Avg != null ? fmtNum(last10Avg, 1) : '—'}</p>
+                <p class="text-[10px] text-zinc-600 mt-1">{last10.length ? `${last10Wins}-${last10Losses}-${last10Ties} en últimos ${last10.length}` : 'sin matches'}</p>
+              </div>
+              <div class="bg-zinc-900/30 border border-white/10 rounded-2xl p-4">
+                <p class="text-[9px] font-black uppercase tracking-[0.2em] text-zinc-500 mb-2">Consistencia</p>
+                <p class="text-2xl font-black italic text-white">{scoreStdDev != null ? fmtNum(scoreStdDev, 1) : '—'}</p>
+                <p class="text-[10px] text-zinc-600 mt-1">{consistencyLabel}</p>
+              </div>
+              <div class="bg-zinc-900/30 border border-white/10 rounded-2xl p-4">
+                <p class="text-[9px] font-black uppercase tracking-[0.2em] text-zinc-500 mb-2">Top 5 finishes</p>
+                <p class="text-2xl font-black italic text-white">{top5Finishes}</p>
+                <p class="text-[10px] text-zinc-600 mt-1">eventos en top 5 rank</p>
+              </div>
+              <div class="bg-zinc-900/30 border border-white/10 rounded-2xl p-4">
+                <p class="text-[9px] font-black uppercase tracking-[0.2em] text-zinc-500 mb-2">Mejor / Peor score</p>
+                <p class="text-2xl font-black italic text-white">{bestScoreMatch?.forScore ?? '—'} <span class="text-zinc-600 text-lg">/</span> {worstScoreMatch?.forScore ?? '—'}</p>
+                <p class="text-[10px] text-zinc-600 mt-1">rango histórico</p>
+              </div>
+            </div>
+          </section>
+          <section class="mb-12">
+            <div class="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-6 border-b border-white/10 pb-5">
+              <div>
+                <h2 class="text-2xl md:text-4xl font-black italic uppercase tracking-tight text-white">
+                  Eventos <span class="text-blue-500">del equipo</span>
+                </h2>
+                <p class="mt-2 text-sm text-zinc-500">Selecciona un año para ver solo los resultados de esa temporada.</p>
+              </div>
+              <span id="team-events-count" class="text-[10px] font-mono text-zinc-500 uppercase tracking-widest">{profile.events.length} eventos</span>
+            </div>
+
+            {eventsBySeason.length === 0 ? (
+              <div class="border border-white/10 rounded-2xl p-8 text-zinc-500 text-sm">Este equipo no tiene eventos registrados en el historial disponible.</div>
+            ) : (
+              <>
+                <div class="flex flex-wrap gap-2 mb-6" id="season-filter-bar">
+                  {eventsBySeason.map(({ season, events }, idx) => (
+                    <button
+                      type="button"
+                      data-season-filter={season}
+                      data-active={idx === 0 ? "true" : "false"}
+                      class={`season-filter-btn px-4 py-2.5 rounded-xl border text-[10px] font-black uppercase tracking-widest transition-all ${idx === 0 ? "bg-blue-600 border-blue-500 text-black" : "bg-white/5 border-white/10 text-zinc-400 hover:bg-white/10 hover:text-white"}`}
+                    >
+                      {season}
+                      <span class={`ml-1.5 ${idx === 0 ? "text-black/60" : "text-zinc-600"}`}>{events.length}</span>
+                    </button>
+                  ))}
+                </div>
+
+                <div class="space-y-10">
+                  {eventsBySeason.map(({ season, events }, idx) => {
+                    const sr = seasonRecord(events);
+                    return (
+                      <div data-season-section={season} style={idx === 0 ? "" : "display:none;"}>
+                        <div class="flex flex-wrap items-end gap-3 mb-5">
+                          <div class="flex items-center gap-3">
+                            <span class="text-2xl md:text-3xl font-black italic text-white">{season}</span>
+                            <span class="px-2.5 py-1 rounded-lg bg-blue-500/10 border border-blue-500/25 text-[9px] font-black uppercase tracking-[0.2em] text-blue-300">Temporada</span>
+                          </div>
+                          <div class="flex flex-wrap gap-2 text-[10px] text-zinc-500 font-mono">
+                            <span class="px-2 py-1 rounded-md bg-white/5 border border-white/10">{events.length} evento{events.length === 1 ? "" : "s"}</span>
+                            <span class="px-2 py-1 rounded-md bg-white/5 border border-white/10">{sr.w}-{sr.l}-{sr.t} en matches</span>
+                          </div>
+                          <span class="flex-1 h-px bg-white/10 min-w-[40px]"></span>
+                        </div>
+
+                        <div class="space-y-4">
+                          {events.map((entry) => {
+                            const badge = statusBadge(entry.event.dateStart, entry.event.dateEnd);
+                            const rank = entry.rank;
+                            const awardsSorted = sortAwardsForDisplay(entry.awards);
+                            return (
+                              <a href={`/event/${encodeURIComponent(entry.event.code)}?season=${entry.season}`} class="block bg-zinc-900/30 border border-white/10 rounded-2xl p-5 hover:bg-white/[0.04] hover:border-blue-500/30 transition-colors">
+                                <div class="flex flex-wrap items-start justify-between gap-4 mb-4">
+                                  <div>
+                                    <div class="flex items-center gap-3 mb-2">
+                                      <span class={`inline-flex px-2.5 py-1 rounded-full border text-[8px] font-black tracking-[0.2em] uppercase ${badge.cls}`}>{badge.text}</span>
+                                      <span class="text-[10px] font-mono text-zinc-600 uppercase tracking-widest">{entry.event.code}</span>
+                                      <span class="px-2 py-0.5 rounded-md bg-white/5 border border-white/10 text-[8px] font-black uppercase tracking-widest text-zinc-400">{entry.season}</span>
+                                    </div>
+                                    <h3 class="text-lg md:text-xl font-black italic uppercase tracking-tight text-white">{entry.event.name}</h3>
+                                    <p class="text-[11px] text-zinc-500 mt-1">{[entry.event.city, entry.event.stateprov].filter(Boolean).join(", ")} · {formatDateRange(entry.event.dateStart, entry.event.dateEnd)}</p>
+                                  </div>
+                                  <div class="flex flex-wrap gap-2">
+                                    {rank && (
+                                      <span class="px-3 py-2 rounded-xl bg-blue-500/10 border border-blue-500/30 text-blue-300 text-[10px] font-black uppercase tracking-widest">
+                                        Rank #{rank.rank}
+                                      </span>
+                                    )}
+                                    {entry.alliance && (
+                                      <span class="px-3 py-2 rounded-xl bg-white/5 border border-white/10 text-zinc-300 text-[10px] font-black uppercase tracking-widest">
+                                        Alianza #{entry.alliance.number}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <div class="grid grid-cols-2 md:grid-cols-4 gap-3 text-[11px]">
+                                  <div class="bg-black/20 rounded-xl p-3 border border-white/5">
+                                    <p class="text-zinc-500 uppercase tracking-widest text-[8px] font-black mb-1">Récord evento</p>
+                                    <p class="text-white font-mono font-bold">{rank ? `${rank.wins}-${rank.losses}-${rank.ties}` : "—"}</p>
+                                  </div>
+                                  <div class="bg-black/20 rounded-xl p-3 border border-white/5">
+                                    <p class="text-zinc-500 uppercase tracking-widest text-[8px] font-black mb-1">Matches jugados</p>
+                                    <p class="text-white font-mono font-bold">{rank?.matchesPlayed ?? entry.matches.filter(m => m.scoreRedFinal != null && m.scoreBlueFinal != null).length}</p>
+                                  </div>
+                                  <div class="bg-black/20 rounded-xl p-3 border border-white/5">
+                                    <p class="text-zinc-500 uppercase tracking-widest text-[8px] font-black mb-1">RP / Sort 1</p>
+                                    <p class="text-white font-mono font-bold">{rank ? fmtNum(rank.sortOrder1, 2) : "—"}</p>
+                                  </div>
+                                  <div class="bg-black/20 rounded-xl p-3 border border-white/5">
+                                    <p class="text-zinc-500 uppercase tracking-widest text-[8px] font-black mb-1">Premios</p>
+                                    <p class="text-white font-mono font-bold">{entry.awards.length}</p>
+                                  </div>
+                                </div>
+
+                                {awardsSorted.length > 0 && (
+                                  <div class="mt-4 flex flex-wrap gap-2">
+                                    {awardsSorted.map((award) => (
+                                      <span class="px-2.5 py-1 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-200/90 text-[9px] font-bold">
+                                        {award.name}{award.series ? ` ${award.series}° Lugar` : ""}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+
+                                {entry.matches.length > 0 && (
+                                  <div class="mt-4 pt-4 border-t border-white/5">
+                                    <p class="text-[8px] font-black uppercase tracking-[0.2em] text-zinc-600 mb-2">Matches recientes</p>
+                                    <div class="flex flex-wrap gap-2">
+                                      {entry.matches.slice().sort((a,b)=> (a.matchNumber-b.matchNumber)).slice(-10).map((m) => {
+                                        const station = (m.teams || []).find((t) => t.teamNumber === teamNumber)?.station || "";
+                                        const side = station.toLowerCase().startsWith("red") ? "red" : station.toLowerCase().startsWith("blue") ? "blue" : null;
+                                        const rs = m.scoreRedFinal;
+                                        const bs = m.scoreBlueFinal;
+                                        const played = rs != null && bs != null && side;
+                                        const won = played ? (side === "red" ? rs! > bs! : bs! > rs!) : false;
+                                        const lost = played ? (side === "red" ? rs! < bs! : bs! < rs!) : false;
+                                        const cls = won ? "bg-green-500/10 border-green-500/30 text-green-300" : lost ? "bg-red-500/10 border-red-500/30 text-red-300" : "bg-white/5 border-white/10 text-zinc-400";
+                                        return (
+                                          <span class={`px-2 py-1 rounded-md border text-[9px] font-mono ${cls}`} title={m.description || ""}>
+                                            {matchLabel(m)} {played ? `${side === "red" ? rs : bs}-${side === "red" ? bs : rs}` : ""}
+                                          </span>
+                                        );
+                                      })}
+                                    </div>
+                                  </div>
+                                )}
+                              </a>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+          </section>
+        </>
+      )}
+    </div>
+  </main>
+</Layout>
+
+<script>
+  // Season filter (team events)
+  const seasonBtns = Array.from(document.querySelectorAll('[data-season-filter]'));
+  const seasonSections = Array.from(document.querySelectorAll('[data-season-section]'));
+  const seasonCount = document.getElementById('team-events-count');
+
+  function setSeasonFilter(season) {
+    seasonBtns.forEach((btn) => {
+      const active = btn.getAttribute('data-season-filter') === season;
+      btn.setAttribute('data-active', active ? 'true' : 'false');
+      btn.classList.toggle('bg-blue-600', active);
+      btn.classList.toggle('border-blue-500', active);
+      btn.classList.toggle('text-black', active);
+      btn.classList.toggle('bg-white/5', !active);
+      btn.classList.toggle('border-white/10', !active);
+      btn.classList.toggle('text-zinc-400', !active);
+      const count = btn.querySelector('span');
+      if (count) {
+        count.classList.toggle('text-black/60', active);
+        count.classList.toggle('text-zinc-600', !active);
+      }
+    });
+
+    let visibleEvents = 0;
+    seasonSections.forEach((section) => {
+      const active = section.getAttribute('data-season-section') === season;
+      section.style.display = active ? '' : 'none';
+      if (active) visibleEvents = section.querySelectorAll('a[href^="/event/"]').length;
+    });
+
+    if (seasonCount) {
+      seasonCount.textContent = `${visibleEvents} evento${visibleEvents === 1 ? '' : 's'}`;
+    }
+  }
+
+  seasonBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const season = btn.getAttribute('data-season-filter');
+      if (season) setSeasonFilter(season);
+    });
+  });
+
+  if (seasonBtns.length > 0) {
+    const first = seasonBtns[0].getAttribute('data-season-filter');
+    if (first) setSeasonFilter(first);
+  }
+</script>

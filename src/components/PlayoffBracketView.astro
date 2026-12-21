@@ -1,0 +1,277 @@
+---
+import type { BracketMatch, BracketSide, PlayoffBracket } from "../lib/playoff-bracket";
+
+interface Props {
+  bracket: PlayoffBracket;
+}
+
+const { bracket } = Astro.props;
+
+const sidesFor = (
+  match: BracketMatch,
+): { side: BracketSide | null; color: "red" | "blue"; wins: boolean }[] => [
+  {
+    side: match.red,
+    color: "red",
+    wins: match.status === "final" && match.red?.result === "win",
+  },
+  {
+    side: match.blue,
+    color: "blue",
+    wins: match.status === "final" && match.blue?.result === "win",
+  },
+];
+
+const sideClasses = (color: "red" | "blue", wins: boolean) => {
+  if (color === "red") {
+    return wins ? "bg-red-500/15 ring-1 ring-red-500/40" : "bg-white/[0.03]";
+  }
+  return wins ? "bg-blue-500/15 ring-1 ring-blue-500/40" : "bg-white/[0.03]";
+};
+
+const groupClasses = (kind: string) => {
+  if (kind === "upper") return "border-blue-500/30 bg-blue-500/10 text-blue-300";
+  if (kind === "lower") return "border-amber-500/25 bg-amber-500/10 text-amber-300";
+  return "border-white/15 bg-white/5 text-zinc-200";
+};
+
+const groupSubtitle = (kind: string) => {
+  if (kind === "upper") return "Ganadores · siguen sin perder";
+  if (kind === "lower") return "Perdedores · segunda oportunidad";
+  if (kind === "final") return "Ganador upper vs ganador lower";
+  return "";
+};
+
+const upper = bracket.groups.find((g) => g.kind === "upper");
+const lower = bracket.groups.find((g) => g.kind === "lower");
+const finals = bracket.groups.filter((g) => g.kind === "final" || g.kind === "other");
+const hasDoubleElim = Boolean(upper && lower);
+---
+
+<div class="mb-10">
+  <div class="flex flex-wrap items-center gap-4 mb-4">
+    <h3 class="text-lg md:text-xl font-black italic uppercase tracking-tight text-white">
+      Playoff Bracket
+    </h3>
+    <span class="text-[10px] font-mono text-zinc-600 uppercase tracking-widest">
+      {bracket.allianceCount > 0 ? `${bracket.allianceCount} alianzas · ` : ""}{bracket.matchCount} matches
+    </span>
+    <span class="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg border border-white/10 bg-white/5 text-[8px] font-black uppercase tracking-[0.2em] text-zinc-400">
+      <span class="w-1.5 h-1.5 rounded-full bg-blue-400"></span>
+      Double elimination
+    </span>
+    <span class="flex-1 h-px bg-white/5"></span>
+  </div>
+
+  <div class="rounded-3xl border border-white/10 bg-zinc-900/20 p-4 md:p-6 overflow-x-auto">
+    {hasDoubleElim ? (
+      <div class="min-w-max flex items-stretch gap-6">
+        <div class="flex flex-col gap-8">
+          {[upper, lower].filter(Boolean).map((group) => (
+            <div>
+              <div class="flex items-center gap-3 mb-3">
+                <span class={`inline-flex items-center px-2.5 py-1 rounded-lg border text-[9px] font-black uppercase tracking-[0.2em] ${groupClasses(group!.kind)}`}>
+                  {group!.title}
+                </span>
+                <span class="text-[9px] font-mono uppercase tracking-widest text-zinc-600">{groupSubtitle(group!.kind)}</span>
+                <span class="h-px flex-1 bg-white/5"></span>
+              </div>
+
+              <div class="flex items-stretch gap-4">
+                {group!.columns.map((column) => (
+                  <div class="w-[220px] sm:w-[236px] shrink-0 flex flex-col">
+                    <p class="text-[9px] font-black uppercase tracking-[0.25em] text-zinc-500 mb-2">
+                      {column.label}
+                    </p>
+                    <div class="flex-1 flex flex-col justify-around gap-3">
+                      {column.matches.map((match) => (
+                        <div
+                          class="bg-black/30 border border-white/10 rounded-2xl p-2.5"
+                          title={match.description || match.label}
+                        >
+                          <div class="flex items-center justify-between gap-2 mb-2 px-0.5">
+                            <span class="text-[9px] font-black uppercase tracking-[0.2em] text-zinc-400">
+                              {match.label}
+                            </span>
+                            <span class={`text-[8px] font-mono uppercase tracking-widest ${match.status === "final" ? "text-zinc-600" : "text-amber-400/70"}`}>
+                              {match.status === "final" ? "Final" : "Pendiente"}
+                            </span>
+                          </div>
+
+                          <div class="space-y-1.5">
+                            {sidesFor(match).map(({ side, color, wins }) => (
+                              <div class={`flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 ${sideClasses(color, wins)}`}>
+                                <div class="min-w-0">
+                                  <p
+                                    class={`text-[10px] font-mono font-bold truncate ${wins ? "text-white" : "text-zinc-300"}`}
+                                    title={side?.teams.map((n) => `#${n}`).join(" · ")}
+                                  >
+                                    {side && side.teams.length > 0
+                                      ? side.teams.map((n) => `#${n}`).join(" · ")
+                                      : side?.name || "Por definir"}
+                                  </p>
+                                  {side?.allianceNumber != null && (
+                                    <p class={`text-[8px] font-black uppercase tracking-[0.2em] ${color === "red" ? "text-red-400/70" : "text-blue-400/70"}`}>
+                                      Alianza {side.allianceNumber}
+                                    </p>
+                                  )}
+                                </div>
+                                <span class={`font-mono text-lg font-black tabular-nums ${wins ? "text-white" : match.status === "final" ? "text-zinc-500" : "text-zinc-600"}`}>
+                                  {side?.score ?? "—"}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {finals.length > 0 && (
+          <div class="flex items-stretch gap-4 pl-2">
+            <div class="flex flex-col items-center self-stretch my-4">
+              <div class="w-px flex-1 bg-gradient-to-b from-transparent via-blue-500/30 to-white/10"></div>
+              <span class="my-2 text-[8px] font-black uppercase tracking-[0.2em] text-zinc-600 px-1">vs</span>
+              <div class="w-px flex-1 bg-gradient-to-b from-white/10 via-amber-500/30 to-transparent"></div>
+            </div>
+            <div class="flex flex-col justify-center gap-6">
+              {finals.map((group) => (
+                <div>
+                  <div class="flex items-center gap-3 mb-3">
+                    <span class={`inline-flex items-center px-2.5 py-1 rounded-lg border text-[9px] font-black uppercase tracking-[0.2em] ${groupClasses(group.kind)}`}>
+                      {group.title}
+                    </span>
+                    <span class="text-[9px] font-mono uppercase tracking-widest text-zinc-600">{groupSubtitle(group.kind)}</span>
+                  </div>
+
+                  <div class="flex items-stretch gap-4">
+                    {group.columns.map((column) => (
+                      <div class="w-[220px] sm:w-[236px] shrink-0 flex flex-col">
+                        <p class="text-[9px] font-black uppercase tracking-[0.25em] text-zinc-500 mb-2">
+                          {column.label}
+                        </p>
+                        <div class="flex-1 flex flex-col justify-around gap-3">
+                          {column.matches.map((match) => (
+                            <div
+                              class="bg-black/30 border border-white/10 rounded-2xl p-2.5"
+                              title={match.description || match.label}
+                            >
+                              <div class="flex items-center justify-between gap-2 mb-2 px-0.5">
+                                <span class="text-[9px] font-black uppercase tracking-[0.2em] text-zinc-400">
+                                  {match.label}
+                                </span>
+                                <span class={`text-[8px] font-mono uppercase tracking-widest ${match.status === "final" ? "text-zinc-600" : "text-amber-400/70"}`}>
+                                  {match.status === "final" ? "Final" : "Pendiente"}
+                                </span>
+                              </div>
+
+                              <div class="space-y-1.5">
+                                {sidesFor(match).map(({ side, color, wins }) => (
+                                  <div class={`flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 ${sideClasses(color, wins)}`}>
+                                    <div class="min-w-0">
+                                      <p
+                                        class={`text-[10px] font-mono font-bold truncate ${wins ? "text-white" : "text-zinc-300"}`}
+                                        title={side?.teams.map((n) => `#${n}`).join(" · ")}
+                                      >
+                                        {side && side.teams.length > 0
+                                          ? side.teams.map((n) => `#${n}`).join(" · ")
+                                          : side?.name || "Por definir"}
+                                      </p>
+                                      {side?.allianceNumber != null && (
+                                        <p class={`text-[8px] font-black uppercase tracking-[0.2em] ${color === "red" ? "text-red-400/70" : "text-blue-400/70"}`}>
+                                          Alianza {side.allianceNumber}
+                                        </p>
+                                      )}
+                                    </div>
+                                    <span class={`font-mono text-lg font-black tabular-nums ${wins ? "text-white" : match.status === "final" ? "text-zinc-500" : "text-zinc-600"}`}>
+                                      {side?.score ?? "—"}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    ) : (
+      <div class="min-w-max space-y-6">
+        {bracket.groups.map((group) => (
+          <div>
+            <div class="flex items-center gap-3 mb-3">
+              <span class={`inline-flex items-center px-2.5 py-1 rounded-lg border text-[9px] font-black uppercase tracking-[0.2em] ${groupClasses(group.kind)}`}>
+                {group.title}
+              </span>
+              <span class="text-[9px] font-mono uppercase tracking-widest text-zinc-600">{groupSubtitle(group.kind)}</span>
+              <span class="h-px flex-1 bg-white/5"></span>
+            </div>
+
+            <div class="flex items-stretch gap-4">
+              {group.columns.map((column) => (
+                <div class="w-[220px] sm:w-[236px] shrink-0 flex flex-col">
+                  <p class="text-[9px] font-black uppercase tracking-[0.25em] text-zinc-500 mb-2">
+                    {column.label}
+                  </p>
+                  <div class="flex-1 flex flex-col justify-around gap-3">
+                    {column.matches.map((match) => (
+                      <div
+                        class="bg-black/30 border border-white/10 rounded-2xl p-2.5"
+                        title={match.description || match.label}
+                      >
+                        <div class="flex items-center justify-between gap-2 mb-2 px-0.5">
+                          <span class="text-[9px] font-black uppercase tracking-[0.2em] text-zinc-400">
+                            {match.label}
+                          </span>
+                          <span class={`text-[8px] font-mono uppercase tracking-widest ${match.status === "final" ? "text-zinc-600" : "text-amber-400/70"}`}>
+                            {match.status === "final" ? "Final" : "Pendiente"}
+                          </span>
+                        </div>
+
+                        <div class="space-y-1.5">
+                          {sidesFor(match).map(({ side, color, wins }) => (
+                            <div class={`flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 ${sideClasses(color, wins)}`}>
+                              <div class="min-w-0">
+                                <p
+                                  class={`text-[10px] font-mono font-bold truncate ${wins ? "text-white" : "text-zinc-300"}`}
+                                  title={side?.teams.map((n) => `#${n}`).join(" · ")}
+                                >
+                                  {side && side.teams.length > 0
+                                    ? side.teams.map((n) => `#${n}`).join(" · ")
+                                    : side?.name || "Por definir"}
+                                </p>
+                                {side?.allianceNumber != null && (
+                                  <p class={`text-[8px] font-black uppercase tracking-[0.2em] ${color === "red" ? "text-red-400/70" : "text-blue-400/70"}`}>
+                                    Alianza {side.allianceNumber}
+                                  </p>
+                                )}
+                              </div>
+                              <span class={`font-mono text-lg font-black tabular-nums ${wins ? "text-white" : match.status === "final" ? "text-zinc-500" : "text-zinc-600"}`}>
+                                {side?.score ?? "—"}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    )}
+  </div>
+</div>

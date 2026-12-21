@@ -1,5 +1,6 @@
 ---
 import Layout from "../../layouts/Layout.astro";
+import PlayoffBracketView from "../../components/PlayoffBracketView.astro";
 import {
   getEventDetails,
   getMexicoRegionalEvents,
@@ -8,6 +9,7 @@ import {
   matchLabel,
   getSeason,
 } from "../../lib/ftc";
+import { buildPlayoffBracket } from "../../lib/playoff-bracket";
 import type { FtcMatch } from "../../lib/ftc";
 
 export const prerender = true;
@@ -58,6 +60,23 @@ const {
 
 const event = fetchedEvent ?? (Astro.props.eventSeed ? { ...Astro.props.eventSeed } : null);
 
+function safeExternalUrl(raw?: string | null): string | null {
+  if (!raw) return null;
+  const value = String(raw).trim();
+  if (!value) return null;
+  try {
+    const withScheme = /^[a-z][a-z0-9+.-]*:/i.test(value) ? value : `https://${value}`;
+    const url = new URL(withScheme);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
+const eventWebsite = safeExternalUrl(event?.website);
+const eventLiveStream = safeExternalUrl(event?.liveStreamUrl);
+
 const status = event ? eventStatus(event.dateStart, event.dateEnd) : "upcoming";
 const statusMap = {
   live: { text: "EN CURSO", cls: "bg-green-500/15 text-green-400 border-green-500/30", dot: "bg-green-400" },
@@ -101,6 +120,11 @@ function allianceMembers(a: any): number[] {
 }
 
 const givenAwards = awards.filter((a) => a.teamNumber != null || (a.person && String(a.person).trim() !== ""));
+
+const playoffBracket = await buildPlayoffBracket(alliances, playoffMatches).catch((err) => {
+  console.error("[bracket] Could not build playoff bracket:", err);
+  return null;
+});
 
 const tabs = [
   { id: "tab-practice", label: "Practice Matches", count: practiceMatches.length },
@@ -173,19 +197,22 @@ const defaultTab =
             </div>
 
             <div class="mt-5 flex flex-wrap gap-3">
-              {event.website && (
-                <a href={event.website} target="_blank" rel="noreferrer" class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white/5 border border-white/10 text-[11px] font-bold text-zinc-300 hover:text-white hover:border-blue-500/40 transition-colors">
-                  Sitio del evento ↗
+              {eventWebsite && (
+                <a href={eventWebsite} target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white/5 border border-white/10 text-[11px] font-bold text-zinc-300 hover:text-white hover:border-blue-500/40 transition-colors">
+                  Sitio del evento
+                  <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M7 17 17 7M7 7h10v10"/></svg>
                 </a>
               )}
-              {event.liveStreamUrl && (
-                <a href={event.liveStreamUrl} target="_blank" rel="noreferrer" class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-red-500/10 border border-red-500/30 text-[11px] font-bold text-red-300 hover:bg-red-500/20 transition-colors">
+              {eventLiveStream && (
+                <a href={eventLiveStream} target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-red-500/10 border border-red-500/30 text-[11px] font-bold text-red-300 hover:bg-red-500/20 transition-colors">
                   <span class="w-1.5 h-1.5 rounded-full bg-red-400 animate-pulse"></span>
-                  Livestream ↗
+                  Livestream
+                  <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M7 17 17 7M7 7h10v10"/></svg>
                 </a>
               )}
               <a href={`https://ftc-events.firstinspires.org/${season}/${event.code}`} target="_blank" rel="noreferrer" class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white/5 border border-white/10 text-[11px] font-bold text-zinc-300 hover:text-white hover:border-blue-500/40 transition-colors">
-                Ver en FTC Events ↗
+                Ver en FTC Events
+                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M7 17 17 7M7 7h10v10"/></svg>
               </a>
             </div>
           </header>
@@ -397,8 +424,12 @@ const defaultTab =
           <section id="tab-playoffs" class={`tab-panel ${defaultTab === "tab-playoffs" ? "block" : "hidden"}`}>
             <div class="mb-5">
               <h2 class="text-2xl md:text-3xl font-black italic uppercase tracking-tight text-white">Playoff Information</h2>
-              <p class="text-sm text-zinc-500 mt-1">Alianzas y matches de playoffs.</p>
+              <p class="text-sm text-zinc-500 mt-1">Bracket, alianzas y matches de playoffs.</p>
             </div>
+
+            {playoffBracket && playoffBracket.groups.length > 0 && (
+              <PlayoffBracketView bracket={playoffBracket} />
+            )}
 
             {alliances.length > 0 && (
               <div class="mb-10">
@@ -581,7 +612,12 @@ const defaultTab =
                     const isPerson = !a.teamNumber && !!a.person;
                     return (
                       <div class="bg-zinc-900/30 border border-white/10 rounded-2xl p-5 flex gap-4 items-start hover:bg-white/[0.04] transition-colors">
-                        <div class="w-11 h-11 rounded-2xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-lg shrink-0">🏆</div>
+                        <div class="w-11 h-11 rounded-2xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-400 shrink-0">
+                          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M8 21h8m-4-4v4m-5-2h10M7 4h10v5a5 5 0 0 1-10 0V4Z" />
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M7 7H5a2 2 0 0 0 0 4h2m10-4h2a2 2 0 0 1 0 4h-2" />
+                          </svg>
+                        </div>
                         <div class="min-w-0">
                           <p class="font-black italic uppercase text-white leading-tight">
                             {a.name}{a.series && a.series > 1 ? <span class="text-zinc-500"> ({a.series}º lugar)</span> : null}
@@ -610,7 +646,10 @@ const defaultTab =
 
       <footer class="mt-16 pt-8 border-t border-white/5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-[10px] text-zinc-600 uppercase tracking-[0.2em]">
         <p>FTC Scout MX · Datos oficiales FIRST</p>
-        <a class="hover:text-blue-400 transition-colors" href="/">← Todos los regionales</a>
+        <a class="hover:text-blue-400 transition-colors inline-flex items-center gap-2" href="/">
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19 12H5m6-5-5 5 5 5"/></svg>
+          Todos los regionales
+        </a>
       </footer>
     </div>
   </main>
