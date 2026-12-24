@@ -25,6 +25,10 @@ const { title, description = "Regional events FTC en México" } = Astro.props;
     <div class="fixed inset-0 bg-[radial-gradient(ellipse_70%_40%_at_50%_-10%,rgba(59,130,246,0.18),transparent_70%)] pointer-events-none"></div>
     <div class="relative z-10">
       <slot />
+      <footer class="max-w-7xl mx-auto px-4 sm:px-8 md:px-16 lg:px-20 pb-10 pt-2 flex flex-wrap items-center justify-between gap-3 text-[9px] font-black uppercase tracking-[0.2em] text-zinc-600">
+        <span>FTC Scout / México</span>
+        <a href="/como-funciona" class="text-zinc-500 hover:text-blue-400 transition-colors">Cómo funciona</a>
+      </footer>
     </div>
   </body>
 </html>

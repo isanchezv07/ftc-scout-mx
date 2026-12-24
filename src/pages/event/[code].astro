@@ -1,6 +1,8 @@
 ---
 import Layout from "../../layouts/Layout.astro";
 import PlayoffBracketView from "../../components/PlayoffBracketView.astro";
+import MatchVideoButton from "../../components/MatchVideoButton.astro";
+import { getMatchVideoIndex } from "../../lib/youtube";
 import {
   getEventDetails,
   getMexicoRegionalEvents,
@@ -76,6 +78,13 @@ function safeExternalUrl(raw?: string | null): string | null {
 
 const eventWebsite = safeExternalUrl(event?.website);
 const eventLiveStream = safeExternalUrl(event?.liveStreamUrl);
+
+const videoIndex = await getMatchVideoIndex([{ season, code, name: event?.name }]);
+const eventPlaylistUrl = videoIndex.getEventPlaylistUrl(season, code);
+
+function matchVideoUrl(m: FtcMatch): string | null {
+  return videoIndex.findMatchVideo(season, code, m);
+}
 
 const status = event ? eventStatus(event.dateStart, event.dateEnd) : "upcoming";
 const statusMap = {
@@ -210,6 +219,12 @@ const defaultTab =
                   <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M7 17 17 7M7 7h10v10"/></svg>
                 </a>
               )}
+              {eventPlaylistUrl && (
+                <a href={eventPlaylistUrl} target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-red-500/10 border border-red-500/30 text-[11px] font-bold text-red-300 hover:bg-red-500/20 hover:border-red-500/50 transition-colors">
+                  <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M21.58 7.19a2.5 2.5 0 0 0-1.76-1.77C18.25 5 12 5 12 5s-6.25 0-7.82.42a2.5 2.5 0 0 0-1.76 1.77C2 8.76 2 12 2 12s0 3.24.42 4.81a2.5 2.5 0 0 0 1.76 1.77C5.75 19 12 19 12 19s6.25 0 7.82-.42a2.5 2.5 0 0 0 1.76-1.77C22 15.24 22 12 22 12s0-3.24-.42-4.81ZM10 15.2V8.8L15.5 12 10 15.2Z"/></svg>
+                  Videos del evento · Clipperoni
+                </a>
+              )}
               <a href={`https://ftc-events.firstinspires.org/${season}/${event.code}`} target="_blank" rel="noreferrer" class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white/5 border border-white/10 text-[11px] font-bold text-zinc-300 hover:text-white hover:border-blue-500/40 transition-colors">
                 Ver en FTC Events
                 <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M7 17 17 7M7 7h10v10"/></svg>
@@ -251,7 +266,10 @@ const defaultTab =
                       <div class="flex flex-col md:flex-row md:items-center gap-4">
                         <div class="md:w-36 shrink-0">
                           <p class="text-[9px] font-black uppercase tracking-[0.25em] text-zinc-500 mb-1">Practice</p>
-                          <p class="text-xl font-black italic text-white">{matchLabel(m)}</p>
+                          <div class="flex items-center gap-2 flex-wrap">
+                            <p class="text-xl font-black italic text-white">{matchLabel(m)}</p>
+                            <MatchVideoButton videoUrl={matchVideoUrl(m)} />
+                          </div>
                         </div>
                         <div class="flex-1 grid grid-cols-[1fr_auto_1fr] items-center gap-3 md:gap-5">
                           <div>
@@ -312,7 +330,10 @@ const defaultTab =
                       <div class="flex flex-col md:flex-row md:items-center gap-4">
                         <div class="md:w-36 shrink-0">
                           <p class="text-[9px] font-black uppercase tracking-[0.25em] text-zinc-500 mb-1">Qualification</p>
-                          <p class="text-xl font-black italic text-white">{matchLabel(m)}</p>
+                          <div class="flex items-center gap-2 flex-wrap">
+                            <p class="text-xl font-black italic text-white">{matchLabel(m)}</p>
+                            <MatchVideoButton videoUrl={matchVideoUrl(m)} />
+                          </div>
                           {m.description && <p class="text-[10px] text-zinc-600 mt-1 truncate">{m.description}</p>}
                         </div>
                         <div class="flex-1 grid grid-cols-[1fr_auto_1fr] items-center gap-3 md:gap-5">
@@ -496,7 +517,10 @@ const defaultTab =
                         <div class="flex flex-col md:flex-row md:items-center gap-4">
                           <div class="md:w-44 shrink-0">
                             <p class="text-[9px] font-black uppercase tracking-[0.25em] text-zinc-500 mb-1">Playoff {m.series ? `· Series ${m.series}` : ""}</p>
-                            <p class="text-xl font-black italic text-white">{matchLabel(m)}</p>
+                            <div class="flex items-center gap-2 flex-wrap">
+                              <p class="text-xl font-black italic text-white">{matchLabel(m)}</p>
+                              <MatchVideoButton videoUrl={matchVideoUrl(m)} />
+                            </div>
                             {m.description && <p class="text-[10px] text-zinc-600 mt-1 truncate" title={m.description}>{m.description}</p>}
                           </div>
                           <div class="flex-1 grid grid-cols-[1fr_auto_1fr] items-center gap-3 md:gap-5">

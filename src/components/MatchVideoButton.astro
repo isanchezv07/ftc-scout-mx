@@ -1,0 +1,25 @@
+---
+interface Props {
+  videoUrl?: string | null;
+  compact?: boolean;
+  label?: string;
+}
+
+const { videoUrl = null, compact = false, label = "Video" } = Astro.props;
+---
+
+{videoUrl && (
+  <a
+    href={videoUrl}
+    target="_blank"
+    rel="noopener noreferrer"
+    title="Ver video del match en Clipperoni (YouTube)"
+    aria-label="Ver video del match en Clipperoni (YouTube)"
+    class={`inline-flex items-center justify-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/10 font-black uppercase tracking-widest text-red-300 hover:bg-red-500/20 hover:border-red-500/50 hover:text-red-200 transition-colors shrink-0 px-2 py-1 text-[8px]`}
+  >
+    <svg class={compact ? "w-3 h-3" : "w-3.5 h-3.5"} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M21.58 7.19a2.5 2.5 0 0 0-1.76-1.77C18.25 5 12 5 12 5s-6.25 0-7.82.42a2.5 2.5 0 0 0-1.76 1.77C2 8.76 2 12 2 12s0 3.24.42 4.81a2.5 2.5 0 0 0 1.76 1.77C5.75 19 12 19 12 19s6.25 0 7.82-.42a2.5 2.5 0 0 0 1.76-1.77C22 15.24 22 12 22 12s0-3.24-.42-4.81ZM10 15.2V8.8L15.5 12 10 15.2Z" />
+    </svg>
+    {label}
+  </a>
+)}
